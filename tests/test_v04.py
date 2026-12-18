@@ -2,24 +2,13 @@
 curriculum persistence, and leaderboard."""
 
 import json
-import tempfile
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 
 from forge.core.schemas import (
-    AgentConfig,
     CurriculumState,
     CurriculumStrategy,
-    RunConfig,
-    RunResult,
-    RunStatus,
-    TaskCategory,
-    TaskSpec,
-    WorldSpec,
 )
-
 
 # ---------------------------------------------------------------------------
 # Multi-Agent Runner Tests
@@ -31,7 +20,8 @@ class TestMultiAgentRunner:
 
     def test_import(self):
         """Should import MultiAgentRunner."""
-        from forge.runner.multi_agent import MultiAgentRunner, MultiAgentReport, AgentComparison
+        from forge.runner.multi_agent import AgentComparison, MultiAgentReport, MultiAgentRunner
+
         assert MultiAgentRunner is not None
         assert MultiAgentReport is not None
         assert AgentComparison is not None
@@ -72,7 +62,7 @@ class TestMultiAgentRunner:
 
     def test_multi_agent_report_summary(self):
         """Should generate summary."""
-        from forge.runner.multi_agent import MultiAgentReport, AgentComparison
+        from forge.runner.multi_agent import AgentComparison, MultiAgentReport
 
         report = MultiAgentReport(task_count=5)
         comp = AgentComparison(
@@ -88,7 +78,7 @@ class TestMultiAgentRunner:
 
     def test_multi_agent_report_markdown(self):
         """Should generate Markdown table."""
-        from forge.runner.multi_agent import MultiAgentReport, AgentComparison
+        from forge.runner.multi_agent import AgentComparison, MultiAgentReport
 
         report = MultiAgentReport(task_count=3)
         comp = AgentComparison(
@@ -105,16 +95,16 @@ class TestMultiAgentRunner:
 
     def test_multi_agent_runner_init(self):
         """Should initialize with default registry."""
-        from forge.runner.multi_agent import MultiAgentRunner
         from forge.agents.registry import get_registry
+        from forge.runner.multi_agent import MultiAgentRunner
 
         runner = MultiAgentRunner(registry=get_registry())
         assert runner.registry is not None
 
     def test_multi_agent_runner_with_registry(self):
         """Should use provided registry."""
-        from forge.runner.multi_agent import MultiAgentRunner
         from forge.agents.registry import AgentRegistry
+        from forge.runner.multi_agent import MultiAgentRunner
 
         registry = AgentRegistry()
         runner = MultiAgentRunner(registry=registry)
@@ -132,6 +122,7 @@ class TestParallelRunner:
     def test_import(self):
         """Should import ParallelRunner."""
         from forge.runner.parallel import ParallelRunner, ParallelRunResult
+
         assert ParallelRunner is not None
         assert ParallelRunResult is not None
 
@@ -169,16 +160,16 @@ class TestParallelRunner:
 
     def test_parallel_runner_init(self):
         """Should initialize with default settings."""
-        from forge.runner.parallel import ParallelRunner
         from forge.agents.registry import get_registry
+        from forge.runner.parallel import ParallelRunner
 
         runner = ParallelRunner(registry=get_registry())
         assert runner.max_workers == 4
 
     def test_parallel_runner_custom_workers(self):
         """Should accept custom worker count."""
-        from forge.runner.parallel import ParallelRunner
         from forge.agents.registry import get_registry
+        from forge.runner.parallel import ParallelRunner
 
         runner = ParallelRunner(registry=get_registry(), max_workers=8)
         assert runner.max_workers == 8
@@ -195,6 +186,7 @@ class TestLocalSandbox:
     def test_import(self):
         """Should import LocalSandbox."""
         from forge.sandbox.local import LocalSandbox, LocalSandboxResult
+
         assert LocalSandbox is not None
         assert LocalSandboxResult is not None
 
@@ -259,7 +251,8 @@ class TestVariantGenerator:
 
     def test_import(self):
         """Should import VariantGenerator."""
-        from forge.task_factory.variants import VariantGenerator, TaskVariant
+        from forge.task_factory.variants import TaskVariant, VariantGenerator
+
         assert VariantGenerator is not None
         assert TaskVariant is not None
 
@@ -347,6 +340,7 @@ class TestCurriculumPersistence:
     def test_import(self):
         """Should import CurriculumPersistence."""
         from forge.curriculum.persistence import CurriculumPersistence, CurriculumSnapshot
+
         assert CurriculumPersistence is not None
         assert CurriculumSnapshot is not None
 
@@ -464,7 +458,8 @@ class TestLeaderboard:
 
     def test_import(self):
         """Should import Leaderboard."""
-        from forge.evaluation.leaderboard import Leaderboard, LeaderboardEntry, AgentRanking
+        from forge.evaluation.leaderboard import AgentRanking, Leaderboard, LeaderboardEntry
+
         assert Leaderboard is not None
         assert LeaderboardEntry is not None
         assert AgentRanking is not None
@@ -496,21 +491,45 @@ class TestLeaderboard:
         lb = Leaderboard(data_file=str(tmp_path / "lb.json"))
 
         # Add entries for two agents
-        lb.add_result(LeaderboardEntry(
-            run_id="run-001", agent_type="mock", task_id="t1",
-            template="t1", difficulty=1, passed=True, duration_seconds=1.0,
-            failure_category=None, timestamp="2024-01-01",
-        ))
-        lb.add_result(LeaderboardEntry(
-            run_id="run-002", agent_type="mock", task_id="t2",
-            template="t1", difficulty=1, passed=False, duration_seconds=2.0,
-            failure_category="agent_failure", timestamp="2024-01-01",
-        ))
-        lb.add_result(LeaderboardEntry(
-            run_id="run-003", agent_type="rule_based", task_id="t1",
-            template="t1", difficulty=1, passed=True, duration_seconds=3.0,
-            failure_category=None, timestamp="2024-01-01",
-        ))
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-001",
+                agent_type="mock",
+                task_id="t1",
+                template="t1",
+                difficulty=1,
+                passed=True,
+                duration_seconds=1.0,
+                failure_category=None,
+                timestamp="2024-01-01",
+            )
+        )
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-002",
+                agent_type="mock",
+                task_id="t2",
+                template="t1",
+                difficulty=1,
+                passed=False,
+                duration_seconds=2.0,
+                failure_category="agent_failure",
+                timestamp="2024-01-01",
+            )
+        )
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-003",
+                agent_type="rule_based",
+                task_id="t1",
+                template="t1",
+                difficulty=1,
+                passed=True,
+                duration_seconds=3.0,
+                failure_category=None,
+                timestamp="2024-01-01",
+            )
+        )
 
         rankings = lb.get_rankings()
         assert len(rankings) == 2
@@ -523,11 +542,19 @@ class TestLeaderboard:
         from forge.evaluation.leaderboard import Leaderboard, LeaderboardEntry
 
         lb = Leaderboard(data_file=str(tmp_path / "lb.json"))
-        lb.add_result(LeaderboardEntry(
-            run_id="run-001", agent_type="mock", task_id="t1",
-            template="t1", difficulty=1, passed=True, duration_seconds=1.0,
-            failure_category=None, timestamp="2024-01-01",
-        ))
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-001",
+                agent_type="mock",
+                task_id="t1",
+                template="t1",
+                difficulty=1,
+                passed=True,
+                duration_seconds=1.0,
+                failure_category=None,
+                timestamp="2024-01-01",
+            )
+        )
 
         comparison = lb.compare_agents(["mock"])
         assert comparison["agent_count"] == 1
@@ -538,16 +565,32 @@ class TestLeaderboard:
         from forge.evaluation.leaderboard import Leaderboard, LeaderboardEntry
 
         lb = Leaderboard(data_file=str(tmp_path / "lb.json"))
-        lb.add_result(LeaderboardEntry(
-            run_id="run-001", agent_type="mock", task_id="t1",
-            template="t1", difficulty=1, passed=True, duration_seconds=1.0,
-            failure_category=None, timestamp="2024-01-01",
-        ))
-        lb.add_result(LeaderboardEntry(
-            run_id="run-002", agent_type="mock", task_id="t2",
-            template="t1", difficulty=1, passed=False, duration_seconds=2.0,
-            failure_category="agent_failure", timestamp="2024-01-01",
-        ))
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-001",
+                agent_type="mock",
+                task_id="t1",
+                template="t1",
+                difficulty=1,
+                passed=True,
+                duration_seconds=1.0,
+                failure_category=None,
+                timestamp="2024-01-01",
+            )
+        )
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-002",
+                agent_type="mock",
+                task_id="t2",
+                template="t1",
+                difficulty=1,
+                passed=False,
+                duration_seconds=2.0,
+                failure_category="agent_failure",
+                timestamp="2024-01-01",
+            )
+        )
 
         passed_only = lb.get_entries(passed=True)
         assert len(passed_only) == 1
@@ -558,11 +601,19 @@ class TestLeaderboard:
         from forge.evaluation.leaderboard import Leaderboard, LeaderboardEntry
 
         lb = Leaderboard(data_file=str(tmp_path / "lb.json"))
-        lb.add_result(LeaderboardEntry(
-            run_id="run-001", agent_type="mock", task_id="t1",
-            template="t1", difficulty=1, passed=True, duration_seconds=1.0,
-            failure_category=None, timestamp="2024-01-01",
-        ))
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-001",
+                agent_type="mock",
+                task_id="t1",
+                template="t1",
+                difficulty=1,
+                passed=True,
+                duration_seconds=1.0,
+                failure_category=None,
+                timestamp="2024-01-01",
+            )
+        )
 
         output = tmp_path / "export.json"
         json_str = lb.export(output)
@@ -575,11 +626,19 @@ class TestLeaderboard:
         from forge.evaluation.leaderboard import Leaderboard, LeaderboardEntry
 
         lb = Leaderboard(data_file=str(tmp_path / "lb.json"))
-        lb.add_result(LeaderboardEntry(
-            run_id="run-001", agent_type="mock", task_id="t1",
-            template="t1", difficulty=1, passed=True, duration_seconds=1.0,
-            failure_category=None, timestamp="2024-01-01",
-        ))
+        lb.add_result(
+            LeaderboardEntry(
+                run_id="run-001",
+                agent_type="mock",
+                task_id="t1",
+                template="t1",
+                difficulty=1,
+                passed=True,
+                duration_seconds=1.0,
+                failure_category=None,
+                timestamp="2024-01-01",
+            )
+        )
 
         md = lb.to_markdown()
         assert "# Benchmark Leaderboard" in md
@@ -632,9 +691,15 @@ class TestLeaderboard:
         lb = Leaderboard(data_file=str(tmp_path / "lb.json"))
         entries = [
             LeaderboardEntry(
-                run_id=f"run-{i}", agent_type="mock", task_id=f"t{i}",
-                template="t1", difficulty=1, passed=True, duration_seconds=1.0,
-                failure_category=None, timestamp="2024-01-01",
+                run_id=f"run-{i}",
+                agent_type="mock",
+                task_id=f"t{i}",
+                template="t1",
+                difficulty=1,
+                passed=True,
+                duration_seconds=1.0,
+                failure_category=None,
+                timestamp="2024-01-01",
             )
             for i in range(5)
         ]

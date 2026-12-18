@@ -25,8 +25,8 @@ from typing import Any
 import yaml
 
 from forge.core.schemas import TaskCategory, TaskSpec
-from forge.world_factory.templates import list_templates
 from forge.world_factory.seeder import list_mutations
+from forge.world_factory.templates import list_templates
 
 logger = logging.getLogger(__name__)
 
@@ -105,8 +105,7 @@ class LLMTaskGenerator:
         """
         if not self._available:
             logger.warning(
-                "LLM API not available. Use `forgelab task variants` for "
-                "template-based generation instead."
+                "LLM API not available. Use `forgelab task variants` for " "template-based generation instead."
             )
             return []
 
@@ -123,8 +122,7 @@ class LLMTaskGenerator:
             template_info = f"Available templates: {', '.join(templates)}"
 
         mutation_info = "\n".join(
-            f"- {m.get('name', 'unknown')}: {m.get('description', '')}"
-            for m in available_mutations[:20]
+            f"- {m.get('name', 'unknown')}: {m.get('description', '')}" for m in available_mutations[:20]
         )
 
         prompt = f"""Generate {count} software engineering bug-fix tasks for testing AI agents.
@@ -160,7 +158,10 @@ Generate exactly {count} tasks with diverse scenarios."""
             response = self._client.chat.completions.create(
                 model=self._model,
                 messages=[
-                    {"role": "system", "content": "You are a software engineering expert who creates bug-fix tasks for testing AI coding agents."},
+                    {
+                        "role": "system",
+                        "content": "You are a software engineering expert who creates bug-fix tasks for testing AI coding agents.",
+                    },
                     {"role": "user", "content": prompt},
                 ],
                 temperature=0.7,
@@ -197,9 +198,7 @@ Generate exactly {count} tasks with diverse scenarios."""
             logger.error("LLM task generation failed: %s", e)
             return []
 
-    def generate_from_seed(
-        self, seed_task: dict[str, Any], variations: int = 3
-    ) -> list[GeneratedTask]:
+    def generate_from_seed(self, seed_task: dict[str, Any], variations: int = 3) -> list[GeneratedTask]:
         """Generate variations of a seed task.
 
         Args:

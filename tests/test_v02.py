@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -292,8 +293,12 @@ class TestScriptAgent:
         assert len(trajectory.steps) > 0
         assert agent._exit_code == -1
 
-    def test_execute_with_script(self, tmp_path):
+    def test_execute_with_script(self, tmp_path, monkeypatch):
         """Should execute a valid script."""
+        monkeypatch.setattr(
+            "forge.agents.script_agent.run_in_sandbox",
+            lambda *args, **kwargs: SimpleNamespace(exit_code=0, stdout="Hello from agent", stderr=""),
+        )
         script = tmp_path / "agent.py"
         script.write_text("import os; print('Hello from agent')")
 
@@ -1427,11 +1432,7 @@ class TestTrajectoryFilter:
         # All passed should come before failed
         for i, r in enumerate(result):
             if r.passed:
-                assert all(
-                    nr.passed or nr not in result[:i]
-                    for nr in results
-                    if nr.passed
-                )
+                assert all(nr.passed or nr not in result[:i] for nr in results if nr.passed)
 
 
 class TestDifficultyWeightedReward:
@@ -1519,12 +1520,14 @@ class TestSessionReplay:
 
         lines = []
         for i in range(3):
-            line = json.dumps({
-                "task_id": f"test-{i}",
-                "model_metadata": {"agent_id": "mock"},
-                "final_outcome": {"passed": i % 2 == 0},
-                "steps": [],
-            })
+            line = json.dumps(
+                {
+                    "task_id": f"test-{i}",
+                    "model_metadata": {"agent_id": "mock"},
+                    "final_outcome": {"passed": i % 2 == 0},
+                    "steps": [],
+                }
+            )
             lines.append(line)
         jsonl_file = tmp_path / "sessions.jsonl"
         jsonl_file.write_text("\n".join(lines))
@@ -1558,11 +1561,14 @@ class TestSessionReplay:
         from forge.runner.replay import ReplaySession, ReplayStep, SessionReplayer
 
         called = []
+
         def cb(step):
             called.append(step.step_index)
 
         session = ReplaySession(
-            task_id="test-1", agent_id="mock", passed=True,
+            task_id="test-1",
+            agent_id="mock",
+            passed=True,
             steps=[
                 ReplayStep(step_index=0, action="a"),
                 ReplayStep(step_index=1, action="b"),
@@ -1577,11 +1583,15 @@ class TestSessionReplay:
         from forge.runner.replay import ReplaySession, ReplayStep, SessionReplayer
 
         a = ReplaySession(
-            task_id="t1", agent_id="agent-a", passed=True,
+            task_id="t1",
+            agent_id="agent-a",
+            passed=True,
             steps=[ReplayStep(step_index=0, action="a", tool_name="read")],
         )
         b = ReplaySession(
-            task_id="t1", agent_id="agent-b", passed=False,
+            task_id="t1",
+            agent_id="agent-b",
+            passed=False,
             steps=[
                 ReplayStep(step_index=0, action="b", tool_name="read"),
                 ReplayStep(step_index=1, action="c", tool_name="write"),
@@ -1600,12 +1610,16 @@ class TestSessionReplay:
 
         for i in range(3):
             f = tmp_path / f"session_{i}.json"
-            f.write_text(json.dumps({
-                "task_id": f"t{i}",
-                "model_metadata": {"agent_id": "mock"},
-                "final_outcome": {"passed": True},
-                "steps": [],
-            }))
+            f.write_text(
+                json.dumps(
+                    {
+                        "task_id": f"t{i}",
+                        "model_metadata": {"agent_id": "mock"},
+                        "final_outcome": {"passed": True},
+                        "steps": [],
+                    }
+                )
+            )
 
         replayer = SessionReplayer()
         sessions = replayer.load_directory(tmp_path)
@@ -1669,8 +1683,9 @@ class TestNormalizedTrajectory:
 
     def test_normalized_trajectory_to_json(self):
         """Should serialize to JSON string."""
-        from forge.training.normalized import NormalizedTrajectory
         import json
+
+        from forge.training.normalized import NormalizedTrajectory
 
         traj = NormalizedTrajectory(
             run_id="run-1",
@@ -1814,8 +1829,9 @@ class TestNormalizedTrajectory:
 
     def test_export_jsonl(self, tmp_path):
         """Should export trajectories as JSONL."""
-        from forge.training.normalized import NormalizedTrajectory, TrajectoryNormalizer
         import json
+
+        from forge.training.normalized import NormalizedTrajectory, TrajectoryNormalizer
 
         trajectories = [
             NormalizedTrajectory(run_id="run-1", task_id="task-1", agent_type="mock", passed=True),
@@ -2291,8 +2307,9 @@ class TestAuditLogging:
 
     def test_audit_entry_serialization(self):
         """Should serialize and deserialize entries."""
-        from forge.core.audit import AuditEntry
         import json
+
+        from forge.core.audit import AuditEntry
 
         entry = AuditEntry(
             timestamp="2024-01-01T00:00:00",

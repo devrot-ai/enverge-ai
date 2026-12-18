@@ -20,7 +20,6 @@ import os
 import time
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -63,34 +62,22 @@ class AgentLightningClient:
         self._runs: dict[str, LightningRun] = {}
 
         # Check availability
-        api_key = os.environ.get(
-            "AGENT_LIGHTNING_API_KEY", self.config.api_key
-        )
+        api_key = os.environ.get("AGENT_LIGHTNING_API_KEY", self.config.api_key)
         if not api_key:
-            logger.warning(
-                "Agent Lightning API key not set. "
-                "Set AGENT_LIGHTNING_API_KEY environment variable."
-            )
+            logger.warning("Agent Lightning API key not set. " "Set AGENT_LIGHTNING_API_KEY environment variable.")
             return
 
         try:
             import urllib.request
 
-            endpoint = os.environ.get(
-                "AGENT_LIGHTNING_ENDPOINT", self.config.endpoint
-            )
-            req = urllib.request.Request(
-                f"{endpoint}/health", method="GET"
-            )
+            endpoint = os.environ.get("AGENT_LIGHTNING_ENDPOINT", self.config.endpoint)
+            req = urllib.request.Request(f"{endpoint}/health", method="GET")
             req.add_header("Authorization", f"Bearer {api_key}")
             urllib.request.urlopen(req, timeout=10)
             self._available = True
             logger.info("Agent Lightning client connected to %s", endpoint)
         except Exception as e:
-            logger.warning(
-                "Agent Lightning not reachable: %s. "
-                "Will fall back to local execution.", e
-            )
+            logger.warning("Agent Lightning not reachable: %s. " "Will fall back to local execution.", e)
 
     def submit_task(
         self,
@@ -139,12 +126,8 @@ class AgentLightningClient:
                 }
             ).encode()
 
-            endpoint = os.environ.get(
-                "AGENT_LIGHTNING_ENDPOINT", self.config.endpoint
-            )
-            api_key = os.environ.get(
-                "AGENT_LIGHTNING_API_KEY", self.config.api_key
-            )
+            endpoint = os.environ.get("AGENT_LIGHTNING_ENDPOINT", self.config.endpoint)
+            api_key = os.environ.get("AGENT_LIGHTNING_API_KEY", self.config.api_key)
 
             req = urllib.request.Request(
                 f"{endpoint}/v1/runs",
@@ -183,12 +166,8 @@ class AgentLightningClient:
         try:
             import urllib.request
 
-            endpoint = os.environ.get(
-                "AGENT_LIGHTNING_ENDPOINT", self.config.endpoint
-            )
-            api_key = os.environ.get(
-                "AGENT_LIGHTNING_API_KEY", self.config.api_key
-            )
+            endpoint = os.environ.get("AGENT_LIGHTNING_ENDPOINT", self.config.endpoint)
+            api_key = os.environ.get("AGENT_LIGHTNING_API_KEY", self.config.api_key)
 
             req = urllib.request.Request(
                 f"{endpoint}/v1/runs/{run_id}/status",
@@ -223,12 +202,8 @@ class AgentLightningClient:
         try:
             import urllib.request
 
-            endpoint = os.environ.get(
-                "AGENT_LIGHTNING_ENDPOINT", self.config.endpoint
-            )
-            api_key = os.environ.get(
-                "AGENT_LIGHTNING_API_KEY", self.config.api_key
-            )
+            endpoint = os.environ.get("AGENT_LIGHTNING_ENDPOINT", self.config.endpoint)
+            api_key = os.environ.get("AGENT_LIGHTNING_API_KEY", self.config.api_key)
 
             req = urllib.request.Request(
                 f"{endpoint}/v1/runs/{run_id}/result",
@@ -264,12 +239,8 @@ class AgentLightningClient:
         try:
             import urllib.request
 
-            endpoint = os.environ.get(
-                "AGENT_LIGHTNING_ENDPOINT", self.config.endpoint
-            )
-            api_key = os.environ.get(
-                "AGENT_LIGHTNING_API_KEY", self.config.api_key
-            )
+            endpoint = os.environ.get("AGENT_LIGHTNING_ENDPOINT", self.config.endpoint)
+            api_key = os.environ.get("AGENT_LIGHTNING_API_KEY", self.config.api_key)
 
             req = urllib.request.Request(
                 f"{endpoint}/v1/runs/{run_id}/cancel",

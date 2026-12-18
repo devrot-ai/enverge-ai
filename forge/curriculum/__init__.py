@@ -10,6 +10,7 @@ Provides:
 
 __version__ = "0.1.0"
 
+from forge.curriculum.autoscale import AutoScaler, DifficultyAdjustment
 from forge.curriculum.capability_tracker import CapabilityRecord, CapabilityTracker
 from forge.curriculum.difficulty import (
     adjust_difficulty,
@@ -19,14 +20,13 @@ from forge.curriculum.difficulty import (
     get_difficulty_label,
 )
 from forge.curriculum.history import CurriculumDecision, CurriculumHistory
-from forge.curriculum.selector import CurriculumSelector
-from forge.curriculum.updater import CurriculumUpdater
-from forge.curriculum.autoscale import AutoScaler, DifficultyAdjustment
 from forge.curriculum.multi_agent import (
-    MultiAgentCurriculum,
     AgentCurriculumState,
+    MultiAgentCurriculum,
     SharingLevel,
 )
+from forge.curriculum.selector import CurriculumSelector
+from forge.curriculum.updater import CurriculumUpdater
 
 __all__ = [
     "CurriculumSelector",

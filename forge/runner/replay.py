@@ -8,16 +8,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any
-
-from forge.core.schemas import (
-    RunResult,
-    Trajectory,
-    TrajectoryStep,
-    VerificationResult,
-)
 
 
 @dataclass
@@ -131,19 +123,19 @@ class SessionReplayer:
             if step.tool_name:
                 summary["tools_used"].add(step.tool_name)
             if step.error:
-                summary["errors"].append({
-                    "step": step.step_index,
-                    "error": step.error,
-                })
+                summary["errors"].append(
+                    {
+                        "step": step.step_index,
+                        "error": step.error,
+                    }
+                )
             if callback:
                 callback(step)
 
         summary["tools_used"] = list(summary["tools_used"])
         return summary
 
-    def compare(
-        self, session_a: ReplaySession, session_b: ReplaySession
-    ) -> dict[str, Any]:
+    def compare(self, session_a: ReplaySession, session_b: ReplaySession) -> dict[str, Any]:
         """Compare two replay sessions side by side.
 
         Args:

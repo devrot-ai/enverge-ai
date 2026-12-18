@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from forge.core.schemas import RunResult, TaskCategory, FailureCategory
+from forge.core.schemas import FailureCategory, RunResult, TaskCategory
 
 
 class TrainingAdapter(ABC):
@@ -148,9 +148,7 @@ class TrajectoryExporter:
             "random_seed": result.metadata.get("seed"),
         }
 
-    def _compute_reward_components(
-        self, result: RunResult, difficulty_weight: bool = False
-    ) -> dict[str, float]:
+    def _compute_reward_components(self, result: RunResult, difficulty_weight: bool = False) -> dict[str, float]:
         """Compute reward components for a run result.
 
         Args:
@@ -342,24 +340,21 @@ class TrajectoryFilter:
             filtered = [r for r in filtered if r.passed == passed_only]
 
         if min_reward is not None:
+
             def has_min_reward(r):
                 components = exporter._compute_reward_components(r)
                 return components.get("total_reward", 0.0) >= min_reward
+
             filtered = [r for r in filtered if has_min_reward(r)]
 
         if failure_category is not None:
-            filtered = [
-                r for r in filtered
-                if r.diagnosis and r.diagnosis.category == failure_category
-            ]
+            filtered = [r for r in filtered if r.diagnosis and r.diagnosis.primary_category == failure_category]
 
         if category is not None:
-            filtered = [
-                r for r in filtered
-                if r.metadata.get("category") == category
-            ]
+            filtered = [r for r in filtered if r.metadata.get("category") == category]
 
         if min_difficulty is not None:
+
             def get_diff(r):
                 d = r.metadata.get("difficulty_level", 1)
                 if isinstance(d, str):
@@ -368,9 +363,11 @@ class TrajectoryFilter:
                     except (ValueError, TypeError):
                         return 1
                 return d
+
             filtered = [r for r in filtered if get_diff(r) >= min_difficulty]
 
         if max_difficulty is not None:
+
             def get_diff(r):
                 d = r.metadata.get("difficulty_level", 1)
                 if isinstance(d, str):
@@ -379,13 +376,11 @@ class TrajectoryFilter:
                     except (ValueError, TypeError):
                         return 1
                 return d
+
             filtered = [r for r in filtered if get_diff(r) <= max_difficulty]
 
         if max_steps is not None:
-            filtered = [
-                r for r in filtered
-                if r.trajectory is None or len(r.trajectory.steps) <= max_steps
-            ]
+            filtered = [r for r in filtered if r.trajectory is None or len(r.trajectory.steps) <= max_steps]
 
         return filtered
 

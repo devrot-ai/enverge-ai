@@ -6,10 +6,14 @@ Never exposes hidden test content to the agent.
 
 from __future__ import annotations
 
-import subprocess
+import shutil
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from forge.core.schemas import VerificationResult, WorldSpec
+from forge.sandbox.manager import ExecutionResult
+from forge.sandbox.runtime import run_in_sandbox
 
 
 class Verifier:
@@ -18,10 +22,14 @@ class Verifier:
     Runs hidden tests and regression checks in a controlled manner.
     """
 
+    def __init__(self, sandbox_runner: Callable | None = None):
+        self.sandbox_runner = sandbox_runner or run_in_sandbox
+
     def verify(
         self,
         workspace_dir: Path,
         world_spec: WorldSpec,
+        hidden_tests_dir: Path | None = None,
     ) -> VerificationResult:
         """Verify an agent's workspace against hidden tests.
 
@@ -38,7 +46,7 @@ class Verifier:
         existing_passed = self._run_public_tests(workspace_dir, test_results)
 
         # Run hidden tests
-        hidden_passed = self._run_hidden_tests(workspace_dir, test_results)
+        hidden_passed = self._run_hidden_tests(workspace_dir, test_results, hidden_tests_dir)
 
         # Determine overall pass
         passed = existing_passed and hidden_passed
@@ -77,31 +85,20 @@ class Verifier:
         Returns:
             True if all public tests pass.
         """
+        workspace_dir = workspace_dir.resolve()
         test_file = workspace_dir / "tests" / "test_public.py"
         if not test_file.exists():
             return True  # No public tests to run
 
-        result = subprocess.run(
-            ["python", "-m", "pytest", str(test_file), "-v", "--tb=short", "-q"],
-            cwd=workspace_dir,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        result = self._run_isolated_tests(workspace_dir, "tests/test_public.py", timeout=30)
+        return self._record_test_results(result, test_results)
 
-        # Parse output for individual test results
-        output = result.stdout + result.stderr
-        for line in output.split("\n"):
-            if "PASSED" in line:
-                test_name = line.strip().split()[0] if line.strip() else "unknown"
-                test_results[test_name] = True
-            elif "FAILED" in line:
-                test_name = line.strip().split()[0] if line.strip() else "unknown"
-                test_results[test_name] = False
-
-        return result.returncode == 0
-
-    def _run_hidden_tests(self, workspace_dir: Path, test_results: dict[str, bool]) -> bool:
+    def _run_hidden_tests(
+        self,
+        workspace_dir: Path,
+        test_results: dict[str, bool],
+        hidden_tests_dir: Path | None = None,
+    ) -> bool:
         """Run hidden tests for acceptance checking.
 
         Args:
@@ -111,30 +108,62 @@ class Verifier:
         Returns:
             True if all hidden tests pass.
         """
-        hidden_dir = workspace_dir / ".hidden_tests"
-        if not hidden_dir.exists():
+        workspace_dir = workspace_dir.resolve()
+        hidden_candidate = hidden_tests_dir or workspace_dir / ".hidden_tests"
+        if hidden_candidate.is_symlink():
+            return False
+        hidden_dir = hidden_candidate.resolve()
+        try:
+            hidden_dir.relative_to(hidden_candidate.parent.resolve())
+        except ValueError:
+            return False
+        if not hidden_dir.is_dir():
             return False  # No hidden tests found
 
         test_file = hidden_dir / "test_hidden.py"
         if not test_file.exists():
             return False
 
-        result = subprocess.run(
-            ["python", "-m", "pytest", str(test_file), "-v", "--tb=short", "-q"],
-            cwd=workspace_dir,
-            capture_output=True,
-            text=True,
+        result = self._run_isolated_tests(
+            workspace_dir,
+            ".hidden_tests/test_hidden.py",
             timeout=30,
+            read_only_mounts={str(hidden_dir): "/workspace/.hidden_tests"},
         )
+        return self._record_test_results(result, test_results)
 
-        # Parse output for individual test results
-        output = result.stdout + result.stderr
-        for line in output.split("\n"):
+    def _run_isolated_tests(
+        self,
+        workspace_dir: Path,
+        test_path: str,
+        timeout: int,
+        read_only_mounts: dict[str, str] | None = None,
+    ) -> ExecutionResult:
+        """Run tests against a clean copy of the agent workspace in Docker."""
+        workspace_dir = workspace_dir.resolve()
+        with tempfile.TemporaryDirectory(prefix="forgelab-verify-") as temp_dir:
+            isolated_workspace = Path(temp_dir) / "workspace"
+            shutil.copytree(workspace_dir, isolated_workspace, ignore=_ignore_private_files, symlinks=True)
+            return self.sandbox_runner(
+                isolated_workspace,
+                ["python", "-m", "pytest", test_path, "-v", "--tb=short", "-q"],
+                timeout=timeout,
+                read_only_mounts=read_only_mounts,
+            )
+
+    @staticmethod
+    def _record_test_results(result: ExecutionResult, test_results: dict[str, bool]) -> bool:
+        output = (result.stdout or "") + (result.stderr or "")
+        for line in output.splitlines():
             if "PASSED" in line:
                 test_name = line.strip().split()[0] if line.strip() else "unknown"
                 test_results[test_name] = True
             elif "FAILED" in line:
                 test_name = line.strip().split()[0] if line.strip() else "unknown"
                 test_results[test_name] = False
+        return result.exit_code == 0
 
-        return result.returncode == 0
+
+def _ignore_private_files(directory: str, names: list[str]) -> list[str]:
+    """Do not copy hidden tests or symlinks into the verifier workspace."""
+    return [name for name in names if name == ".hidden_tests" or (Path(directory) / name).is_symlink()]

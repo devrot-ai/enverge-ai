@@ -15,9 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -76,9 +74,7 @@ class TRLTrainer:
             self._available = True
             logger.info("TRL integration available")
         except ImportError:
-            logger.warning(
-                "TRL not installed. Install with: pip install trl transformers accelerate peft"
-            )
+            logger.warning("TRL not installed. Install with: pip install trl transformers accelerate peft")
 
     def prepare_sft_dataset(
         self, trajectories: list[dict[str, Any]], output_path: str | None = None
@@ -110,9 +106,7 @@ class TRLTrainer:
                     tool = step.get("tool_name", "")
                     tool_input = step.get("tool_input", {})
                     if tool == "write_file":
-                        completion_parts.append(
-                            f"# {tool_input.get('path', 'file')}\n{tool_input.get('content', '')}"
-                        )
+                        completion_parts.append(f"# {tool_input.get('path', 'file')}\n{tool_input.get('content', '')}")
                     elif tool == "edit_file":
                         completion_parts.append(
                             f"# Edit: {tool_input.get('path', 'file')}\n"
@@ -160,7 +154,6 @@ class TRLTrainer:
             return {"error": "TRL not installed", "samples": len(samples)}
 
         try:
-            from datasets import Dataset
             from transformers import (
                 AutoModelForCausalLM,
                 AutoTokenizer,
@@ -168,11 +161,11 @@ class TRLTrainer:
             )
             from trl import SFTTrainer
 
+            from datasets import Dataset
+
             if dataset is None:
                 # Convert samples to HF dataset
-                data = [
-                    {"text": f"{s.prompt}{s.completion}"} for s in samples
-                ]
+                data = [{"text": f"{s.prompt}{s.completion}"} for s in samples]
                 dataset = Dataset.from_list(data)
 
             # Load model and tokenizer
@@ -207,8 +200,7 @@ class TRLTrainer:
                 tokenizer=self._tokenizer,
                 train_dataset=dataset,
                 dataset_text_field="text",
-                max_seq_length=self.config.max_prompt_length
-                + self.config.max_completion_length,
+                max_seq_length=self.config.max_prompt_length + self.config.max_completion_length,
                 args=training_args,
             )
 
@@ -254,9 +246,10 @@ class TRLTrainer:
             }
 
         try:
-            from datasets import Dataset
             from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments
             from trl import DPOTrainer
+
+            from datasets import Dataset
 
             # Prepare DPO dataset
             data = []

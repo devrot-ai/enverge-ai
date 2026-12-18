@@ -98,9 +98,11 @@ class CurriculumPersistence:
 
         snapshot = CurriculumSnapshot(
             curriculum_id=curriculum.curriculum_id,
-            strategy=curriculum.strategy.value
-            if isinstance(curriculum.strategy, CurriculumStrategy)
-            else curriculum.strategy,
+            strategy=(
+                curriculum.strategy.value
+                if isinstance(curriculum.strategy, CurriculumStrategy)
+                else curriculum.strategy
+            ),
             capability_scores=curriculum.capability_scores or {},
             selected_tasks=list(curriculum.selected_tasks) if curriculum.selected_tasks else [],
             history=[],
@@ -182,9 +184,7 @@ class CurriculumPersistence:
                         "curriculum_id": data.get("curriculum_id"),
                         "strategy": data.get("strategy"),
                         "saved_at": data.get("saved_at"),
-                        "num_selected_tasks": data.get("metadata", {}).get(
-                            "num_selected_tasks", 0
-                        ),
+                        "num_selected_tasks": data.get("metadata", {}).get("num_selected_tasks", 0),
                     }
                 )
             except (json.JSONDecodeError, KeyError):
@@ -211,9 +211,11 @@ class CurriculumPersistence:
 
         snapshot = CurriculumSnapshot(
             curriculum_id=curriculum.curriculum_id,
-            strategy=curriculum.strategy.value
-            if isinstance(curriculum.strategy, CurriculumStrategy)
-            else curriculum.strategy,
+            strategy=(
+                curriculum.strategy.value
+                if isinstance(curriculum.strategy, CurriculumStrategy)
+                else curriculum.strategy
+            ),
             capability_scores=curriculum.capability_scores or {},
             selected_tasks=list(curriculum.selected_tasks) if curriculum.selected_tasks else [],
             history=[],

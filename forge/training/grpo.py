@@ -11,7 +11,6 @@ trajectory format. For full GRPO, integrate with TRL's GRPOTrainer.
 from __future__ import annotations
 
 import logging
-import random
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,14 +61,9 @@ class GRPOTrainer:
             self._available = True
             logger.info("GRPO trainer available with PyTorch")
         except ImportError:
-            logger.warning(
-                "PyTorch not installed. GRPO will compute metrics only. "
-                "Install with: pip install torch"
-            )
+            logger.warning("PyTorch not installed. GRPO will compute metrics only. " "Install with: pip install torch")
 
-    def create_groups(
-        self, trajectories: list[dict[str, Any]]
-    ) -> list[GRPOGroup]:
+    def create_groups(self, trajectories: list[dict[str, Any]]) -> list[GRPOGroup]:
         """Group trajectories by task for GRPO.
 
         Args:
@@ -138,11 +132,7 @@ class GRPOTrainer:
             metrics[task_id] = {
                 "group_size": len(rewards),
                 "mean_reward": sum(rewards) / len(rewards),
-                "std_reward": (
-                    sum((r - sum(rewards) / len(rewards)) ** 2 for r in rewards)
-                    / len(rewards)
-                )
-                ** 0.5,
+                "std_reward": (sum((r - sum(rewards) / len(rewards)) ** 2 for r in rewards) / len(rewards)) ** 0.5,
                 "max_reward": max(rewards),
                 "min_reward": min(rewards),
                 "mean_advantage": sum(advantages) / len(advantages) if advantages else 0,
@@ -151,9 +141,7 @@ class GRPOTrainer:
 
         return metrics
 
-    def select_best_trajectories(
-        self, groups: list[GRPOGroup], top_k: int = 1
-    ) -> list[dict[str, Any]]:
+    def select_best_trajectories(self, groups: list[GRPOGroup], top_k: int = 1) -> list[dict[str, Any]]:
         """Select the best trajectories from each group.
 
         Args:
@@ -205,8 +193,6 @@ class GRPOTrainer:
             }
 
         try:
-            import torch
-            from torch.nn import functional as F
 
             total_loss = 0.0
             total_samples = 0

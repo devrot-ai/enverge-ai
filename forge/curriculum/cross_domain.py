@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import logging
 import random
-from dataclasses import dataclass, field
-from typing import Any, Optional
+from dataclasses import dataclass
+from typing import Any
 
 from forge.core.schemas import RunResult, TaskSpec
 from forge.curriculum.selector import CurriculumSelector
@@ -27,7 +27,7 @@ class DomainState:
     passed_runs: int = 0
     pass_rate: float = 0.0
     difficulty: int = 1
-    last_task_id: Optional[str] = None
+    last_task_id: str | None = None
 
     def update(self, passed: bool) -> None:
         """Update domain state after a run.
@@ -78,7 +78,7 @@ class CrossDomainCurriculum:
             self.selectors[domain] = CurriculumSelector(strategy="adaptive")
             logger.info(f"Added domain: {domain}")
 
-    def select_task(self, agent_type: str, domain: Optional[str] = None) -> Optional[TaskSpec]:
+    def select_task(self, agent_type: str, domain: str | None = None) -> TaskSpec | None:
         """Select a task for the given agent, optionally from a specific domain.
 
         Args:
@@ -117,7 +117,7 @@ class CrossDomainCurriculum:
                 f"total={self.domains[domain].total_runs}"
             )
 
-    def _select_similar_pattern(self, agent_type: str) -> Optional[TaskSpec]:
+    def _select_similar_pattern(self, agent_type: str) -> TaskSpec | None:
         """Select task from a domain with similar mutation patterns.
 
         When an agent excels in one domain, introduce similar patterns in another.
@@ -130,7 +130,8 @@ class CrossDomainCurriculum:
         """
         # Find domains where agent has high pass rate
         excelling = [
-            d for d, state in self.domains.items()
+            d
+            for d, state in self.domains.items()
             if state.total_runs >= self.min_runs_before_transfer and state.pass_rate >= 0.8
         ]
 
@@ -149,7 +150,7 @@ class CrossDomainCurriculum:
         # Fallback: pick any domain
         return self._select_random(agent_type)
 
-    def _select_random(self, agent_type: str) -> Optional[TaskSpec]:
+    def _select_random(self, agent_type: str) -> TaskSpec | None:
         """Select task from a random domain.
 
         Args:
@@ -163,7 +164,7 @@ class CrossDomainCurriculum:
         domain = random.choice(list(self.selectors.keys()))
         return self.selectors[domain].select_task(agent_type)
 
-    def _select_round_robin(self, agent_type: str) -> Optional[TaskSpec]:
+    def _select_round_robin(self, agent_type: str) -> TaskSpec | None:
         """Select task using round-robin across domains.
 
         Args:

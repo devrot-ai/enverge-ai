@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from forge.agents.base import BaseAgent
+from forge.agents.tools import validate_path
 from forge.core.schemas import (
     AgentConfig,
     RunConfig,
@@ -28,6 +29,7 @@ from forge.core.schemas import (
     Trajectory,
     TrajectoryStep,
 )
+from forge.sandbox.runtime import run_in_sandbox
 
 logger = logging.getLogger(__name__)
 
@@ -120,12 +122,12 @@ TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {
+                    "test_path": {
                         "type": "string",
-                        "description": "Test command to run (e.g., 'pytest tests/').",
+                        "description": "Test file or directory within the workspace.",
                     }
                 },
-                "required": ["command"],
+                "required": [],
             },
         },
     },
@@ -265,10 +267,9 @@ Start by exploring the repository structure, then identify the bug, fix it, run 
     ) -> str:
         """Execute a tool call and return the result."""
         try:
+            workspace = workspace.resolve()
             if tool_name == "list_files":
-                target = workspace / tool_args.get("path", ".")
-                if not str(target.resolve()).startswith(str(workspace.resolve())):
-                    return "Error: Path traversal detected."
+                target = validate_path(workspace, tool_args.get("path", "."))
                 items = []
                 if target.is_dir():
                     for item in target.iterdir():
@@ -276,21 +277,18 @@ Start by exploring the repository structure, then identify the bug, fix it, run 
                 return json.dumps({"files": sorted(items)})
 
             elif tool_name == "read_file":
-                target = workspace / tool_args.get("path", "")
-                if not str(target.resolve()).startswith(str(workspace.resolve())):
-                    return "Error: Path traversal detected."
+                target = validate_path(workspace, tool_args.get("path", ""))
                 if not target.is_file():
                     return f"Error: File not found: {target}"
                 return target.read_text(encoding="utf-8", errors="replace")
 
             elif tool_name == "search_code":
                 pattern = tool_args.get("pattern", "")
-                search_dir = workspace / tool_args.get("path", ".")
-                if not str(search_dir.resolve()).startswith(str(workspace.resolve())):
-                    return "Error: Path traversal detected."
+                search_dir = validate_path(workspace, tool_args.get("path", "."))
                 results = []
                 for py_file in search_dir.rglob("*.py"):
                     try:
+                        py_file = validate_path(workspace, py_file.relative_to(workspace).as_posix())
                         content = py_file.read_text(encoding="utf-8", errors="replace")
                         for i, line in enumerate(content.splitlines(), 1):
                             if pattern in line:
@@ -300,23 +298,18 @@ Start by exploring the repository structure, then identify the bug, fix it, run 
                 return json.dumps({"matches": results[:50]})
 
             elif tool_name == "write_file":
-                target = workspace / tool_args.get("path", "")
-                if not str(target.resolve()).startswith(str(workspace.resolve())):
-                    return "Error: Path traversal detected."
+                target = validate_path(workspace, tool_args.get("path", ""))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(tool_args.get("content", ""), encoding="utf-8")
                 return f"File written: {target.relative_to(workspace)}"
 
             elif tool_name == "run_public_tests":
-                command = tool_args.get("command", "pytest tests/ -v")
-                import subprocess
-
-                result = subprocess.run(
-                    command,
-                    shell=True,
-                    cwd=str(workspace),
-                    capture_output=True,
-                    text=True,
+                test_path = tool_args.get("test_path", "tests/")
+                test_full_path = validate_path(workspace, test_path)
+                relative_test_path = test_full_path.relative_to(workspace.resolve()).as_posix()
+                result = run_in_sandbox(
+                    workspace,
+                    ["python", "-m", "pytest", relative_test_path, "-v", "--tb=short"],
                     timeout=60,
                 )
                 self._last_test_output = result.stdout + result.stderr
@@ -326,13 +319,9 @@ Start by exploring the repository structure, then identify the bug, fix it, run 
                 return self._last_test_output or "No test output available."
 
             elif tool_name == "inspect_git_diff":
-                import subprocess
-
-                result = subprocess.run(
+                result = run_in_sandbox(
+                    workspace,
                     ["git", "diff"],
-                    cwd=str(workspace),
-                    capture_output=True,
-                    text=True,
                     timeout=10,
                 )
                 return result.stdout or "No changes detected."

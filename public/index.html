@@ -180,7 +180,9 @@
 
     async function loadMutations() {
       try {
-        const m = await fetch(API + '/api/v1/mutations').then(r => r.json());
+        const tpl = document.getElementById('template-select')?.value || '';
+        const url = tpl ? `${API}/api/v1/mutations?template_name=${encodeURIComponent(tpl)}` : `${API}/api/v1/mutations`;
+        const m = await fetch(url).then(r => r.json());
         const mutations = m.mutations || [];
         document.getElementById('mutation-select').innerHTML = mutations.map(x =>
           `<option value="${x.mutation_id}">${x.mutation_id} — ${x.name}</option>`

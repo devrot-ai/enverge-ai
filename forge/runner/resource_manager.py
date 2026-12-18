@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +48,7 @@ class ResourceManager:
         self._psutil = None
         try:
             import psutil
+
             self._psutil = psutil
         except ImportError:
             logger.info("psutil not installed; resource manager will use no limits")
@@ -115,10 +115,7 @@ class ResourceManager:
             True if resources are exhausted and workers should be paused.
         """
         usage = self.get_utilization()
-        return (
-            usage.cpu_percent >= self.max_cpu_percent
-            or usage.memory_percent >= self.max_memory_percent
-        )
+        return usage.cpu_percent >= self.max_cpu_percent or usage.memory_percent >= self.max_memory_percent
 
     def to_dict(self) -> dict:
         """Serialize to dictionary.

@@ -10,6 +10,7 @@ This module provides the foundation for all ForgeLab components:
 
 __version__ = "0.1.0"
 
+from forge.core.audit import AuditEntry, AuditLogger
 from forge.core.config import get_config, load_config
 from forge.core.errors import (
     AgentError,
@@ -44,7 +45,6 @@ from forge.core.errors import (
     WorldResetError,
     WorldValidationError,
 )
-from forge.core.audit import AuditEntry, AuditLogger
 from forge.core.events import EventEmitter
 from forge.core.registry import Registry
 from forge.core.schemas import (

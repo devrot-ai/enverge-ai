@@ -149,7 +149,7 @@ def world_generate(
         typer.echo(f"✗ Cannot import world factory: {e}", err=True)
         raise SystemExit(1)
 
-    generator = WorldGenerator()
+    generator = WorldGenerator(output_dir=output)
     try:
         world = generator.generate(template, mutation, seed=seed)
         world_dict = world.to_dict()
@@ -174,23 +174,51 @@ def world_generate(
 def world_validate(
     world_path: str,
 ):
-    """Validate a generated world environment."""
+    """Validate a generated world environment (manifest JSON, directory, or world ID)."""
     try:
+        from forge.core.schemas import ValidationStatus, WorldSpec
         from forge.validators.world_validator import WorldValidator
     except ImportError as e:
-        typer.echo(f"✗ Cannot import validator: {e}", err=True)
+        typer.echo(f"[FAIL] Cannot import validator: {e}", err=True)
         raise SystemExit(1)
 
-    validator = WorldValidator()
+    p = Path(world_path)
     try:
-        result = validator.validate(world_path)
-        if result:
-            typer.echo(f"✓ World {world_path} is valid")
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            world_spec = WorldSpec.from_dict(data)
+        elif p.is_dir():
+            manifest_candidate = Path("./worlds") / f"{p.name}.json"
+            if manifest_candidate.is_file():
+                world_spec = WorldSpec.from_dict(json.loads(manifest_candidate.read_text(encoding="utf-8")))
+            else:
+                world_spec = WorldSpec(
+                    world_id=p.name,
+                    world_type="python_repo",
+                    template_name="unknown",
+                    template_version="1.0.0",
+                    metadata={"world_dir": str(p)},
+                )
         else:
-            typer.echo(f"✗ World {world_path} validation failed", err=True)
+            manifest_candidate = Path("./worlds") / f"{world_path}.json"
+            if not manifest_candidate.is_file():
+                typer.echo(f"[FAIL] World not found: {world_path}", err=True)
+                raise SystemExit(1)
+            world_spec = WorldSpec.from_dict(json.loads(manifest_candidate.read_text(encoding="utf-8")))
+
+        validator = WorldValidator()
+        status, issues = validator.validate(world_spec)
+        if status == ValidationStatus.VALID:
+            typer.echo(f"[OK] World {world_spec.world_id} is valid")
+        else:
+            typer.echo(f"[FAIL] World {world_spec.world_id} validation failed:", err=True)
+            for issue in issues:
+                typer.echo(f"  - {issue}", err=True)
             raise SystemExit(1)
+    except SystemExit:
+        raise
     except Exception as e:
-        typer.echo(f"✗ Validation error: {e}", err=True)
+        typer.echo(f"[FAIL] Validation error: {e}", err=True)
         raise SystemExit(1)
 
 
@@ -201,6 +229,42 @@ def world_validate(
 
 task_app = typer.Typer(help="Manage tasks")
 app.add_typer(task_app, name="task")
+
+
+@task_app.command("generate")
+def task_generate(
+    world_path: str,
+    output: str = "./tasks",
+):
+    """Generate a task specification from a world manifest or world ID."""
+    try:
+        from forge.core.schemas import WorldSpec
+        from forge.task_factory.generator import TaskGenerator
+    except ImportError as e:
+        typer.echo(f"[FAIL] Cannot import task generator: {e}", err=True)
+        raise SystemExit(1)
+
+    p = Path(world_path)
+    if not p.is_file():
+        p = Path("./worlds") / f"{world_path}.json"
+    if not p.is_file():
+        typer.echo(f"[FAIL] World manifest not found: {world_path}", err=True)
+        raise SystemExit(1)
+
+    try:
+        world_spec = WorldSpec.from_dict(json.loads(p.read_text(encoding="utf-8")))
+        task = TaskGenerator().generate_from_world(world_spec)
+        out_dir = Path(output)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        task_path = out_dir / f"{task.task_id}.json"
+        task_path.write_text(json.dumps(task.to_dict(), indent=2, default=str), encoding="utf-8")
+        typer.echo(f"[OK] Generated task: {task.task_id}")
+        typer.echo(f"  World: {task.world_id}")
+        typer.echo(f"  Difficulty: {task.difficulty_level}")
+        typer.echo(f"  File: {task_path}")
+    except Exception as e:
+        typer.echo(f"[FAIL] Failed to generate task: {e}", err=True)
+        raise SystemExit(1)
 
 
 @task_app.command("list")
@@ -285,90 +349,68 @@ app.add_typer(run_app, name="run")
 def run_execute(
     task_file: str,
     agent_type: str = "mock",
+    scenario: str = "success",
     max_steps: int = 50,
 ):
     """Execute an agent on a task."""
     try:
         from forge.agents.mock_agent import MockAgent
-        from forge.core.schemas import RunResult, RunStatus, TaskSpec, VerificationResult
+        from forge.core.schemas import AgentConfig, RunConfig, TaskSpec, WorldSpec
+        from forge.runner.orchestrator import RunOrchestrator
     except ImportError as e:
-        typer.echo(f"✗ Cannot import required modules: {e}", err=True)
+        typer.echo(f"[FAIL] Cannot import required modules: {e}", err=True)
         raise SystemExit(1)
 
     # Load task
     try:
-        task_data = json.loads(Path(task_file).read_text())
+        task_data = json.loads(Path(task_file).read_text(encoding="utf-8"))
         task = TaskSpec.from_dict(task_data)
     except Exception as e:
-        typer.echo(f"✗ Failed to load task: {e}", err=True)
+        typer.echo(f"[FAIL] Failed to load task: {e}", err=True)
         raise SystemExit(1)
 
     typer.echo(f"Starting run: {task.task_id}")
-    typer.echo(f"  Agent: {agent_type}")
+    typer.echo(f"  Agent: {agent_type} (scenario={scenario})")
     typer.echo(f"  Max steps: {max_steps}")
     typer.echo()
 
-    # Create run result
-    run_result = RunResult(
-        run_id=f"run-{task.task_id}",
-        task_id=task.task_id,
-        agent_id=f"agent-{agent_type}",
-        status=RunStatus.COMPLETED,
-    )
-    run_result.passed = False
-    run_result.step_count = 0
-    run_result.agent_made_changes = False
-
     start_time = time.time()
 
-    if agent_type == "mock":
-        steps = [
-            ("Loading task", 0.2),
-            ("Reading workspace files", 0.3),
-            ("Analyzing code", 0.5),
-            ("Applying fix", 0.4),
-            ("Running tests", 0.3),
-        ]
-        for step_name, delay in steps:
-            typer.echo(f"  ⠋ {step_name}...", nl=False)
-            time.sleep(delay)
-            typer.echo("\r  ✓ " + step_name)
-
-        agent = MockAgent(scenario="success")
-        run_result.step_count = len(steps)
-        run_result.agent_made_changes = True
-        run_result.passed = True
-        run_result.agent_believes_success = True
-
-        # Create verification result
-        run_result.verification = VerificationResult(
-            run_id=run_result.run_id,
-            passed=True,
-            hidden_tests_passed=True,
-            public_tests_ran=True,
-            public_tests_passed=True,
-            hidden_tests_ran=True,
-            reference_solution_checked=True,
-            reference_solution_passed=True,
-            initial_defect_checked=True,
-            initial_defect_detected=True,
-        )
-
+    if agent_type != "mock":
         elapsed = time.time() - start_time
-        typer.echo()
-        typer.echo(f"✓ Run completed in {elapsed:.1f}s")
-        typer.echo(f"  Steps: {run_result.step_count}")
-        typer.echo(f"  Passed: {run_result.passed}")
-    else:
-        elapsed = time.time() - start_time
-        typer.echo(f"✗ Agent type '{agent_type}' not yet implemented in CLI ({elapsed:.1f}s)", err=True)
+        typer.echo(f"[FAIL] Agent type '{agent_type}' not supported in standalone CLI run ({elapsed:.1f}s)", err=True)
         raise SystemExit(1)
+
+    agent_config = AgentConfig(agent_id=f"agent-{agent_type}-{scenario}", agent_type=agent_type, max_steps=max_steps)
+    agent = MockAgent(config=agent_config, scenario=scenario)
+
+    # Locate world manifest if available
+    world_manifest = Path("./worlds") / f"{task.world_id}.json"
+    if not world_manifest.is_file():
+        typer.echo(f"[FAIL] World manifest not found for {task.world_id} at {world_manifest}", err=True)
+        raise SystemExit(1)
+
+    world_spec = WorldSpec.from_dict(json.loads(world_manifest.read_text(encoding="utf-8")))
+    run_id = f"run-{task.task_id}-{int(time.time())}"
+    run_config = RunConfig(run_id=run_id, task_id=task.task_id, agent_id=agent.agent_id, max_steps=max_steps)
+
+    orchestrator = RunOrchestrator(artifacts_dir="./runs")
+    run_result = orchestrator.run(task, world_spec, agent, run_config)
+
+    elapsed = time.time() - start_time
+    typer.echo(f"[OK] Run completed in {elapsed:.1f}s")
+    typer.echo(f"  Run ID: {run_result.run_id}")
+    typer.echo(f"  Status: {run_result.status.value if hasattr(run_result.status, 'value') else run_result.status}")
+    typer.echo(f"  Steps: {run_result.step_count}")
+    typer.echo(f"  Passed: {run_result.passed}")
+    if run_result.diagnosis:
+        typer.echo(f"  Diagnosis: {run_result.diagnosis.primary_category.value}")
 
     # Save result
     runs_dir = Path("./runs")
     runs_dir.mkdir(exist_ok=True)
     result_path = runs_dir / f"{run_result.run_id}.json"
-    result_path.write_text(json.dumps(run_result.to_dict(), indent=2, default=str))
+    result_path.write_text(json.dumps(run_result.to_dict(), indent=2, default=str), encoding="utf-8")
     typer.echo(f"  Result saved: {result_path}")
 
 
@@ -780,7 +822,9 @@ def train_version(
 
         engine = create_engine(db_url)
         with engine.connect() as conn:
-            rows = conn.execute(text("SELECT trajectory_json FROM run_record WHERE trajectory_json IS NOT NULL")).fetchall()
+            rows = conn.execute(
+                text("SELECT trajectory_json FROM run_record WHERE trajectory_json IS NOT NULL")
+            ).fetchall()
 
         examples = []
         for row in rows:
@@ -813,8 +857,8 @@ def train_curate(
     output: str = typer.Option("./curated_examples.jsonl", "--output", "-o", help="Output file"),
 ):
     """Curate positive and negative examples from run data."""
+    from forge.core.schemas import FailureCategory, FailureDiagnosis, RunResult, RunStatus, Trajectory, TrajectoryStep
     from forge.training.curator import ExampleCurator
-    from forge.core.schemas import RunResult, FailureCategory, Trajectory, TrajectoryStep, RunStatus, FailureDiagnosis
 
     db_path = os.environ.get("FORGELAB_DB_PATH", "./forgelab.db")
     db_url = f"sqlite:///{db_path}"
@@ -824,7 +868,9 @@ def train_curate(
 
         engine = create_engine(db_url)
         with engine.connect() as conn:
-            rows = conn.execute(text("SELECT run_id, task_id, passed, failure_category, trajectory_json FROM run_record")).fetchall()
+            rows = conn.execute(
+                text("SELECT run_id, task_id, passed, failure_category, trajectory_json FROM run_record")
+            ).fetchall()
 
         results = []
         for row in rows:
@@ -895,7 +941,9 @@ def train_curate(
 
 @experiment_app.command("run")
 def experiment_run(
-    preset: str = typer.Option("A", "--preset", "-p", help="Experiment preset: A, B, C, D, ablation_tools, difficulty_scaling, cross_template"),
+    preset: str = typer.Option(
+        "A", "--preset", "-p", help="Experiment preset: A, B, C, D, ablation_tools, difficulty_scaling, cross_template"
+    ),
     agent: str = typer.Option("mock", "--agent", "-a", help="Agent type"),
     tasks: int = typer.Option(5, "--tasks", "-t", help="Number of tasks to run"),
 ):
@@ -1050,6 +1098,7 @@ def snapshot_restore(
 # Coverage command
 # ---------------------------------------------------------------------------
 
+
 @app.command()
 def coverage(
     mutations: str = typer.Option("", "--mutations", "-m", help="Comma-separated mutation names"),
@@ -1064,8 +1113,9 @@ def coverage(
         if mutations:
             all_muts = [m.strip() for m in mutations.split(",")]
         report = analyzer.analyze(all_mutations=all_muts)
-        typer.echo(f"Coverage: {report.covered_mutations}/{report.total_mutations} "
-                    f"({report.coverage_percent:.1f}%)")
+        typer.echo(
+            f"Coverage: {report.covered_mutations}/{report.total_mutations} " f"({report.coverage_percent:.1f}%)"
+        )
         if report.uncovered_mutations:
             typer.echo(f"Uncovered: {', '.join(report.uncovered_mutations)}")
     except Exception as e:
@@ -1076,6 +1126,7 @@ def coverage(
 # ---------------------------------------------------------------------------
 # Difficulty calibrate command
 # ---------------------------------------------------------------------------
+
 
 @app.command()
 def difficulty_calibrate(
@@ -1088,14 +1139,12 @@ def difficulty_calibrate(
         calibrator = DifficultyCalibrator()
         if results_file:
             import json as _json
+
             with open(results_file) as f:
                 results = _json.load(f)
         else:
             # Demo data
-            results = [
-                {"task_id": f"task-{i}", "assigned_difficulty": 3, "passed": i % 2 == 0}
-                for i in range(10)
-            ]
+            results = [{"task_id": f"task-{i}", "assigned_difficulty": 3, "passed": i % 2 == 0} for i in range(10)]
         calibrations = calibrator.calibrate(results)
         adjustments = calibrator.suggest_adjustments()
         typer.echo(f"Calibrated {len(calibrations)} tasks")
@@ -1118,6 +1167,7 @@ def difficulty_calibrate(
 # Behavior analyze command
 # ---------------------------------------------------------------------------
 
+
 @app.command()
 def behavior_analyze(
     trajectories_file: str = typer.Option("", "--trajectories", "-t", help="JSON file with trajectories"),
@@ -1129,6 +1179,7 @@ def behavior_analyze(
         analyzer = BehaviorAnalyzer()
         if trajectories_file:
             import json as _json
+
             with open(trajectories_file) as f:
                 trajectories = _json.load(f)
             if not isinstance(trajectories, list):
@@ -1173,10 +1224,12 @@ def behavior_analyze(
 # Report generate command
 # ---------------------------------------------------------------------------
 
+
 @app.command()
 def report_generate(
-    template: str = typer.Option("executive_summary", "--template", "-t",
-                                  help="Template: research_paper, executive_summary, technical_deep_dive"),
+    template: str = typer.Option(
+        "executive_summary", "--template", "-t", help="Template: research_paper, executive_summary, technical_deep_dive"
+    ),
     results_file: str = typer.Option("", "--results", "-r", help="JSON file with run results"),
     output: str = typer.Option("", "--output", "-o", help="Output file (default: stdout)"),
 ):
@@ -1186,16 +1239,28 @@ def report_generate(
     try:
         if results_file:
             import json as _json
+
             with open(results_file) as f:
                 results = _json.load(f)
             data = {"run_results": results}
         else:
             data = {
                 "run_results": [
-                    {"task_id": "task-1", "template": "task_manager_api", "passed": True,
-                     "duration_seconds": 10.5, "trajectory": []},
-                    {"task_id": "task-2", "template": "data_pipeline", "passed": False,
-                     "duration_seconds": 5.2, "failure_category": "agent_failure", "trajectory": []},
+                    {
+                        "task_id": "task-1",
+                        "template": "task_manager_api",
+                        "passed": True,
+                        "duration_seconds": 10.5,
+                        "trajectory": [],
+                    },
+                    {
+                        "task_id": "task-2",
+                        "template": "data_pipeline",
+                        "passed": False,
+                        "duration_seconds": 5.2,
+                        "failure_category": "agent_failure",
+                        "trajectory": [],
+                    },
                 ],
                 "agent_type": "mock",
             }

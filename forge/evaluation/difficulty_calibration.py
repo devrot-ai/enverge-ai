@@ -4,8 +4,8 @@ Measures actual task difficulty against assigned difficulty levels
 by comparing pass rates across agents and suggesting adjustments.
 """
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass
@@ -24,9 +24,9 @@ class DifficultyCalibrator:
     """Calibrate task difficulty based on actual agent performance."""
 
     def __init__(self):
-        self._calibrations: Dict[str, CalibrationResult] = {}
+        self._calibrations: dict[str, CalibrationResult] = {}
 
-    def calibrate(self, task_results: List[Dict[str, Any]]) -> Dict[str, CalibrationResult]:
+    def calibrate(self, task_results: list[dict[str, Any]]) -> dict[str, CalibrationResult]:
         """Calibrate difficulty for tasks based on run results.
 
         Args:
@@ -39,7 +39,7 @@ class DifficultyCalibrator:
             Dict mapping task_id to CalibrationResult.
         """
         # Aggregate by task
-        task_stats: Dict[str, Dict[str, Any]] = {}
+        task_stats: dict[str, dict[str, Any]] = {}
         for result in task_results:
             tid = result.get("task_id", "unknown")
             if tid not in task_stats:
@@ -81,7 +81,7 @@ class DifficultyCalibrator:
 
         return dict(self._calibrations)
 
-    def get_calibration(self, task_id: str) -> Optional[CalibrationResult]:
+    def get_calibration(self, task_id: str) -> CalibrationResult | None:
         """Get calibration result for a specific task.
 
         Args:
@@ -92,17 +92,15 @@ class DifficultyCalibrator:
         """
         return self._calibrations.get(task_id)
 
-    def suggest_adjustments(self) -> List[CalibrationResult]:
+    def suggest_adjustments(self) -> list[CalibrationResult]:
         """Get tasks where difficulty should be adjusted.
 
         Returns:
             List of CalibrationResult where suggested != assigned.
         """
-        return [
-            cr for cr in self._calibrations.values() if cr.adjustment != 0
-        ]
+        return [cr for cr in self._calibrations.values() if cr.adjustment != 0]
 
-    def get_overestimated(self) -> List[CalibrationResult]:
+    def get_overestimated(self) -> list[CalibrationResult]:
         """Get tasks that are easier than their assigned difficulty.
 
         Returns:
@@ -110,7 +108,7 @@ class DifficultyCalibrator:
         """
         return [cr for cr in self._calibrations.values() if cr.adjustment < 0]
 
-    def get_underestimated(self) -> List[CalibrationResult]:
+    def get_underestimated(self) -> list[CalibrationResult]:
         """Get tasks that are harder than their assigned difficulty.
 
         Returns:

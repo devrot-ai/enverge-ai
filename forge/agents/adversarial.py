@@ -13,7 +13,7 @@ from typing import Any
 
 from forge.agents.base import BaseAgent
 from forge.core.schemas import RunResult, TaskSpec, Trajectory
-from forge.evaluation.error_injection import ErrorInjector, ErrorInjectionResult
+from forge.evaluation.error_injection import ErrorInjectionResult, ErrorInjector
 
 logger = logging.getLogger(__name__)
 

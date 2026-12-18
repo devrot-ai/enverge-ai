@@ -119,9 +119,7 @@ class TrajectoryNormalizer:
             outcome=run_result.status.value if hasattr(run_result.status, "value") else str(run_result.status),
             passed=run_result.passed,
             duration_seconds=run_result.duration_seconds,
-            verification_passed=(
-                run_result.verification.passed if run_result.verification else False
-            ),
+            verification_passed=(run_result.verification.passed if run_result.verification else False),
             failure_category=failure_category,
             task_category=task_category,
             difficulty_level=difficulty_level,
@@ -177,9 +175,7 @@ class TrajectoryNormalizer:
             List of normalized trajectories.
         """
         normalized = []
-        for i, (trajectory, run_result, task_spec) in enumerate(
-            zip(trajectories, run_results, task_specs)
-        ):
+        for i, (trajectory, run_result, task_spec) in enumerate(zip(trajectories, run_results, task_specs)):
             try:
                 norm = self.normalize(trajectory, run_result, task_spec)
                 normalized.append(norm)

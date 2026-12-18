@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from forge.agents.base import BaseAgent
 from forge.agents.registry import AgentRegistry
 from forge.core.schemas import (
     AgentConfig,

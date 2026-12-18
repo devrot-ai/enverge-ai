@@ -1,23 +1,16 @@
 """Tests for v0.7 features: multi-agent curriculum, A/B testing, custom experiments,
 security hardening, MLflow integration, and browser_automation template."""
 
-import json
-import os
-import tempfile
-from pathlib import Path
-
 import pytest
 
 # Multi-agent curriculum
 from forge.curriculum.multi_agent import (
-    AgentCurriculumState,
     MultiAgentCurriculum,
     SharingLevel,
 )
 
 # A/B testing
 from forge.experiments.ab_test import (
-    ABTestReport,
     ABTestResult,
     ABTestRunner,
 )
@@ -28,15 +21,15 @@ from forge.experiments.custom import (
     CustomExperimentLoader,
 )
 
-# Security hardening
-from forge.sandbox.image_validation import ImageValidator, ImageValidationResult
-from forge.sandbox.network import NetworkPolicy, NetworkPolicyManager, NetworkPolicyResult
-
 # MLflow
-from forge.experiments.mlflow import MLflowTracker, MLflowRunResult
+from forge.experiments.mlflow import MLflowTracker
+
+# Security hardening
+from forge.sandbox.image_validation import ImageValidator
+from forge.sandbox.network import NetworkPolicy, NetworkPolicyManager
 
 # World factory
-from forge.world_factory import templates, seeder
+from forge.world_factory import seeder, templates
 
 
 class TestMultiAgentCurriculum:
@@ -54,7 +47,7 @@ class TestMultiAgentCurriculum:
         assert len(curriculum.agents) == 1
 
     def test_select_task(self):
-        from forge.core.schemas import TaskSpec, TaskCategory
+        from forge.core.schemas import TaskCategory, TaskSpec
 
         curriculum = MultiAgentCurriculum()
         curriculum.add_agent("mock")

@@ -50,6 +50,15 @@ class Config:
                 "cpu_limit": 1.0,
                 "timeout_seconds": 300,
                 "network_disabled": True,
+                "read_only_rootfs": True,
+                "non_root_user": True,
+                "user_id": 1000,
+                "group_id": 1000,
+                "no_new_privileges": True,
+                "dropped_capabilities": ["ALL"],
+                "process_limit": 100,
+                "tmpfs_size": "128m",
+                "workspace_path": "/workspace",
                 "privileged": False,
             },
             "agent": {
@@ -118,6 +127,11 @@ class Config:
             "FORGELAB_MODEL": ("agent", "model"),
             "FORGELAB_MAX_STEPS": ("agent", "max_steps"),
             "FORGELAB_SANDBOX_IMAGE": ("sandbox", "image"),
+            "FORGELAB_SANDBOX_MEMORY_LIMIT": ("sandbox", "memory_limit"),
+            "FORGELAB_SANDBOX_CPU_LIMIT": ("sandbox", "cpu_limit"),
+            "FORGELAB_SANDBOX_TIMEOUT_SECONDS": ("sandbox", "timeout_seconds"),
+            "FORGELAB_SANDBOX_NETWORK_DISABLED": ("sandbox", "network_disabled"),
+            "FORGELAB_SANDBOX_PROCESS_LIMIT": ("sandbox", "process_limit"),
             "FORGELAB_LOG_LEVEL": ("logging", "level"),
         }
 

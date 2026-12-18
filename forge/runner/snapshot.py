@@ -7,9 +7,9 @@ enabling re-verification of agent outputs and debugging.
 import json
 import os
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 @dataclass
@@ -18,14 +18,14 @@ class WorkspaceSnapshot:
 
     run_id: str
     timestamp: float
-    file_contents: Dict[str, str] = field(default_factory=dict)
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    file_contents: dict[str, str] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "WorkspaceSnapshot":
+    def from_dict(cls, data: dict[str, Any]) -> "WorkspaceSnapshot":
         return cls(**data)
 
 
@@ -120,7 +120,7 @@ class WorkspaceSnapshotter:
 
         return count
 
-    def list_snapshots(self) -> List[Dict[str, Any]]:
+    def list_snapshots(self) -> list[dict[str, Any]]:
         """List all saved snapshots.
 
         Returns:

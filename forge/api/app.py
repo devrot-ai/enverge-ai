@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from forge.agents.mock_agent import MockAgent
 from forge.core.schemas import (
+    AgentConfig,
     RunConfig,
     RunStatus,
     TaskSpec,
@@ -302,9 +303,9 @@ async def list_agents():
 @app.post("/api/v1/runs")
 async def create_run(
     task_id: str,
+    background_tasks: BackgroundTasks,
     agent_id: str = "mock-success",
     experiment_id: str | None = None,
-    background_tasks: BackgroundTasks = None,
 ):
     """Create and start a new agent run."""
     session = get_session(str(BASE_DIR / DB_PATH))
@@ -342,7 +343,10 @@ async def create_run(
     )
     task_data = json.loads(task_record.metadata_json) if task_record.metadata_json else {}
     task_spec = TaskSpec.from_dict(task_data)
-    agent = MockAgent(scenario=scenario)
+    agent = MockAgent(
+        config=AgentConfig(agent_id=agent_id, agent_type="mock"),
+        scenario=scenario,
+    )
     run_config = RunConfig(
         run_id=run_id,
         task_id=task_id,
@@ -395,8 +399,30 @@ def _execute_run(run_id: str, task_spec: TaskSpec, world_spec: WorldSpec, agent:
                 record.agent_believes_success = 1 if result.agent_believes_success else 0
                 record.passed = 1 if result.passed else 0
                 record.error = result.error
-                record.step_count = result.step_count
+                record.step_count = result.step_count or (len(result.trajectory.steps) if result.trajectory else 0)
                 record.metadata_json = json.dumps(result.metadata)
+                session.commit()
+
+                # Update adaptive curriculum state and persist snapshot
+                curriculum_selector.update(result)
+                state = curriculum_selector.get_state()
+                existing_cur = session.query(CurriculumRecord).order_by(CurriculumRecord.updated_at.desc()).first()
+                task_pool = (
+                    json.loads(existing_cur.task_pool_json) if existing_cur and existing_cur.task_pool_json else []
+                )
+                if task_spec.task_id and task_spec.task_id not in task_pool:
+                    task_pool.append(task_spec.task_id)
+                next_gen = (existing_cur.generation + 1) if existing_cur else 1
+                cur_record = CurriculumRecord(
+                    curriculum_id=f"cur-{uuid.uuid4().hex[:12]}",
+                    strategy=state.strategy.value if hasattr(state.strategy, "value") else str(state.strategy),
+                    capability_scores_json=json.dumps(state.capability_scores),
+                    task_pool_json=json.dumps(task_pool),
+                    selected_tasks_json=json.dumps(curriculum_selector.get_history()),
+                    generation=next_gen,
+                    updated_at=datetime.utcnow(),
+                )
+                session.add(cur_record)
                 session.commit()
         finally:
             session.close()
@@ -542,15 +568,15 @@ async def get_run_diff(run_id: str):
             args = step.get("tool_arguments", {})
             result = step.get("tool_result", "")
 
-            if tool == "read_file" and args.get("file_path"):
-                fname = args["file_path"]
+            if tool == "read_file" and (args.get("file_path") or args.get("path")):
+                fname = args.get("file_path") or args.get("path")
                 if fname not in file_states:
                     file_states[fname] = {}
                 if "original" not in file_states[fname] and isinstance(result, str):
                     file_states[fname]["original"] = result
 
-            elif tool == "write_file" and args.get("file_path"):
-                fname = args["file_path"]
+            elif tool == "write_file" and (args.get("file_path") or args.get("path")):
+                fname = args.get("file_path") or args.get("path")
                 content = args.get("content", "")
                 if fname not in file_states:
                     file_states[fname] = {}

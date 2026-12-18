@@ -103,10 +103,10 @@ class SecurityAuditor:
 
     # Patterns for detecting insecure patterns
     INSECURE_PATTERNS = [
-        (re.compile(r'eval\s*\('), "Use of eval()"),
-        (re.compile(r'exec\s*\('), "Use of exec()"),
-        (re.compile(r'__import__\s*\('), "Dynamic import"),
-        (re.compile(r'debug\s*=\s*True'), "Debug mode enabled"),
+        (re.compile(r"eval\s*\("), "Use of eval()"),
+        (re.compile(r"exec\s*\("), "Use of exec()"),
+        (re.compile(r"__import__\s*\("), "Dynamic import"),
+        (re.compile(r"debug\s*=\s*True"), "Debug mode enabled"),
     ]
 
     def audit_workspace(self, workspace_dir: str | Path) -> SecurityAuditResult:

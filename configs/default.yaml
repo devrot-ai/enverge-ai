@@ -11,6 +11,16 @@ sandbox:
   cpu_limit: 1.0
   timeout_seconds: 300
   network_disabled: true
+  read_only_rootfs: true
+  non_root_user: true
+  user_id: 1000
+  group_id: 1000
+  no_new_privileges: true
+  dropped_capabilities:
+    - ALL
+  process_limit: 100
+  tmpfs_size: "128m"
+  workspace_path: "/workspace"
   privileged: false
 
 agent:

@@ -38,9 +38,11 @@ class TaskVariant:
             task_id=self.task_id,
             world_id=self.metadata.get("world_id", ""),
             description=self.description,
-            category=TaskCategory(self.category) if self.category in [
-                c.value for c in TaskCategory
-            ] else TaskCategory.BUG_REPAIR,
+            category=(
+                TaskCategory(self.category)
+                if self.category in [c.value for c in TaskCategory]
+                else TaskCategory.BUG_REPAIR
+            ),
             difficulty_level=self.difficulty,
             constraints=self.constraints,
             verification_method=self.verification.get("method", "test_execution"),
@@ -171,9 +173,7 @@ class VariantGenerator:
 
         return variants
 
-    def generate_world_for_variant(
-        self, variant: TaskVariant, seed: int | None = None
-    ) -> WorldSpec:
+    def generate_world_for_variant(self, variant: TaskVariant, seed: int | None = None) -> WorldSpec:
         """Generate a world for a task variant.
 
         Args:
@@ -264,9 +264,7 @@ class VariantGenerator:
         }
         return capabilities_map.get(template, ["bug_repair"])
 
-    def _generate_description(
-        self, template: str, mutation: str, difficulty: int
-    ) -> str:
+    def _generate_description(self, template: str, mutation: str, difficulty: int) -> str:
         """Generate a task description.
 
         Args:
@@ -278,10 +276,7 @@ class VariantGenerator:
             Task description string.
         """
         desc = self.difficulty_descriptions.get(difficulty, "Bug to fix")
-        return (
-            f"Fix the {mutation} bug in the {template} application. "
-            f"Difficulty: {difficulty}/5. {desc}."
-        )
+        return f"Fix the {mutation} bug in the {template} application. " f"Difficulty: {difficulty}/5. {desc}."
 
     def _store_variants(self, template: str, variants: list[TaskVariant]) -> None:
         """Store variants to disk.
@@ -294,6 +289,4 @@ class VariantGenerator:
         variants_file = self.variants_dir / f"{template}_variants.json"
 
         data = [v.to_dict() for v in variants]
-        variants_file.write_text(
-            json.dumps(data, indent=2, default=str), encoding="utf-8"
-        )
+        variants_file.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")

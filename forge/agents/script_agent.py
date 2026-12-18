@@ -11,11 +11,11 @@ the core codebase.
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
+import shutil
 import time
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from forge.agents.base import BaseAgent
 from forge.core.schemas import (
@@ -25,6 +25,7 @@ from forge.core.schemas import (
     Trajectory,
     TrajectoryStep,
 )
+from forge.sandbox.runtime import run_in_sandbox
 
 
 class ScriptAgent(BaseAgent):
@@ -41,7 +42,7 @@ class ScriptAgent(BaseAgent):
         config: Agent configuration.
         script_path: Path to the Python script to execute.
         timeout: Maximum execution time in seconds (default: 300).
-        python_executable: Python interpreter to use (default: sys.executable).
+        python_executable: Interpreter name from the sandbox image (default: "python").
         extra_env: Additional environment variables to pass.
     """
 
@@ -56,7 +57,9 @@ class ScriptAgent(BaseAgent):
         super().__init__(config)
         self.script_path = script_path
         self.timeout = timeout
-        self.python_executable = python_executable or sys.executable
+        self.python_executable = Path(python_executable).name if python_executable else "python"
+        if self.python_executable.lower() == "python.exe":
+            self.python_executable = "python"
         self.extra_env = extra_env or {}
         self._stdout: str = ""
         self._stderr: str = ""
@@ -97,7 +100,7 @@ class ScriptAgent(BaseAgent):
             "category": str(task.category) if hasattr(task, "category") else "",
             "difficulty_level": task.difficulty_level,
             "constraints": task.constraints,
-            "workspace": str(workspace),
+            "workspace": "/workspace",
         }
         config_file.write_text(json.dumps(config_data, indent=2, default=str))
 
@@ -176,7 +179,7 @@ class ScriptAgent(BaseAgent):
         Returns:
             TrajectoryStep describing the execution result.
         """
-        script = Path(self.script_path)
+        script = Path(self.script_path).resolve()
         if not script.exists():
             return TrajectoryStep(
                 step_index=step_index,
@@ -193,34 +196,31 @@ class ScriptAgent(BaseAgent):
         # Build environment
         env = {
             "FORGELAB_TASK_ID": task.task_id,
-            "FORGELAB_WORKSPACE": str(workspace),
+            "FORGELAB_WORKSPACE": "/workspace",
             "FORGELAB_TASK_DESCRIPTION": task.description,
             "FORGELAB_DIFFICULTY": str(task.difficulty_level),
         }
         env.update(self.extra_env)
 
         start = time.time()
+        staged_script = workspace / f".forgelab_agent_{uuid4().hex}.py"
         try:
-            result = subprocess.run(
-                [self.python_executable, str(script)],
-                cwd=str(workspace),
-                capture_output=True,
-                text=True,
+            shutil.copyfile(script, staged_script)
+            result = run_in_sandbox(
+                workspace,
+                [self.python_executable, staged_script.name],
                 timeout=self.timeout,
-                env={**dict(__import__("os").environ), **env},
+                environment=env,
             )
-            self._exit_code = result.returncode
+            self._exit_code = result.exit_code
             self._stdout = result.stdout
             self._stderr = result.stderr
-
-        except subprocess.TimeoutExpired:
-            self._exit_code = -1
-            self._stdout = ""
-            self._stderr = f"Script timed out after {self.timeout} seconds"
         except Exception as e:
             self._exit_code = -1
             self._stdout = ""
             self._stderr = str(e)
+        finally:
+            staged_script.unlink(missing_ok=True)
 
         duration = time.time() - start
 
@@ -232,7 +232,7 @@ class ScriptAgent(BaseAgent):
             tool_arguments={
                 "script": str(script),
                 "timeout": self.timeout,
-                "cwd": str(workspace),
+                "cwd": "/workspace",
             },
             tool_result=f"Exit code: {self._exit_code}, stdout: {self._stdout[:1000]}",
             duration_seconds=duration,

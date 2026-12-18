@@ -135,7 +135,7 @@ def render_overview():
 
             import plotly.graph_objects as go
 
-            categories = [d.get("category", "unknown") for d in diagnoses]
+            categories = [d.get("primary_category", d.get("category", "unknown")) for d in diagnoses]
             counts = Counter(categories)
             colors = {
                 "agent_failure": "#e74c3c",
@@ -164,13 +164,14 @@ def render_overview():
 
         grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for d in diagnoses:
-            grouped[d.get("category", "unknown")].append(d)
+            grouped[d.get("primary_category", d.get("category", "unknown"))].append(d)
 
         for cat, details in sorted(grouped.items()):
             with st.expander(f"{cat} ({len(details)} runs)"):
                 for detail in details[:5]:
                     st.write(f"- **{detail.get('run_id', 'unknown')}** (confidence: {detail.get('confidence', 0):.2f})")
-                    for ev in detail.get("evidence", [])[:2]:
+                    evidence = detail.get("supporting_evidence", detail.get("evidence", []))
+                    for ev in evidence[:2]:
                         st.write(f"  - {ev}")
     else:
         st.info("No failure diagnoses yet. Run some agents to collect data.")
@@ -295,8 +296,9 @@ def render_runs():
         session.close()
 
     if running_count > 0:
-        st.info(f"🔄 {running_count} run(s) currently executing — auto-refreshing every 5 seconds...")
-        st.empty().rerun()
+        st.info(f"🔄 {running_count} run(s) currently executing.")
+        if st.button("Refresh status"):
+            st.rerun()
 
     # --- Filters ---
     session = get_db()
@@ -376,7 +378,8 @@ def render_runs():
                 st.write(f"**Task:** `{run.task_id}`")
                 st.write(f"**Agent:** `{run.agent_id}`")
                 st.write(f"**Status:** {run.status}")
-                st.write(f"**Duration:** {run.duration_seconds:.1f}s")
+                dur_str = f"{run.duration_seconds:.1f}s" if run.duration_seconds is not None else "—"
+                st.write(f"**Duration:** {dur_str}")
                 st.write(f"**Steps:** {run.step_count}")
             with col2:
                 st.write(f"**Started:** {run.started_at}")
@@ -494,14 +497,14 @@ def render_runs():
                         tool = step.get("tool_name", "")
                         args = step.get("tool_arguments", {})
                         result = step.get("tool_result", "")
-                        if tool == "read_file" and args.get("file_path"):
-                            fname = args["file_path"]
+                        if tool == "read_file" and (args.get("file_path") or args.get("path")):
+                            fname = args.get("file_path") or args.get("path")
                             if fname not in file_states:
                                 file_states[fname] = {}
                             if "original" not in file_states[fname] and isinstance(result, str):
                                 file_states[fname]["original"] = result
-                        elif tool == "write_file" and args.get("file_path"):
-                            fname = args["file_path"]
+                        elif tool == "write_file" and (args.get("file_path") or args.get("path")):
+                            fname = args.get("file_path") or args.get("path")
                             content = args.get("content", "")
                             if fname not in file_states:
                                 file_states[fname] = {}
@@ -531,7 +534,8 @@ def render_runs():
 
             # Live status indicator for running runs
             if run.status == "running":
-                st.info(f"🔄 **Running** — Step {run.step_count} | Duration: {run.duration_seconds:.1f}s")
+                dur_str = f"{run.duration_seconds:.1f}s" if run.duration_seconds is not None else "—"
+                st.info(f"🔄 **Running** — Step {run.step_count} | Duration: {dur_str}")
                 st.caption("This run is currently executing. Refresh to see updated progress.")
 
 
@@ -625,7 +629,13 @@ def render_curriculum():
     col1, col2, col3 = st.columns(3)
     col1.metric("Strategy", latest.strategy)
     col2.metric("Generation", latest.generation)
-    col3.metric("Task Pool", len(latest.task_pool_json) if latest.task_pool_json else 0)
+    task_pool_count = 0
+    if latest.task_pool_json:
+        try:
+            task_pool_count = len(json.loads(latest.task_pool_json))
+        except (json.JSONDecodeError, TypeError):
+            task_pool_count = 0
+    col3.metric("Task Pool", task_pool_count)
 
     if latest.capability_scores_json:
         try:

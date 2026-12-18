@@ -13,7 +13,6 @@ from typing import Any
 
 from forge.core.schemas import TaskSpec
 from forge.evaluation.benchmark import BenchmarkReport, BenchmarkRunner
-from forge.experiments.manager import ExperimentManager
 from forge.world_factory.templates import list_templates
 
 logger = logging.getLogger(__name__)

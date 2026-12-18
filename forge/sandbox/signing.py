@@ -11,7 +11,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +81,9 @@ class ImageSigner:
         if not path.exists():
             return ""
         h = hashlib.sha256()
-        for chunk in iter(lambda: path.read_bytes()[0:8192], b""):
-            h.update(chunk)
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(8192), b""):
+                h.update(chunk)
         return h.hexdigest()
 
     def sign(self, image_path: str | Path) -> ImageSignature:
@@ -108,6 +109,7 @@ class ImageSigner:
         context_hash = context_h.hexdigest()
 
         import datetime
+
         sig = ImageSignature(
             image_path=str(path),
             dockerfile_hash=dockerfile_hash,

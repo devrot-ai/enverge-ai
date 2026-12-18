@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import math
-import os
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -283,9 +279,7 @@ class TestExperimentRunner:
         config_a = ExperimentConfig(name="A", hypothesis="A hypothesis")
         config_b = ExperimentConfig(name="B", hypothesis="B hypothesis")
         runner = ExperimentRunner()
-        comparison = runner.run_paired_experiment(
-            config_a, config_b, task_ids=["task-1", "task-2"]
-        )
+        comparison = runner.run_paired_experiment(config_a, config_b, task_ids=["task-1", "task-2"])
 
         assert "experiment_a" in comparison
         assert "experiment_b" in comparison
@@ -461,12 +455,8 @@ class TestStatisticalAnalyzer:
         from forge.experiments.statistics import StatisticalAnalyzer, StatisticalResult
 
         analyzer = StatisticalAnalyzer()
-        ttest_result = StatisticalResult(
-            test_name="t-test", statistic=2.5, p_value=0.01, significant=True
-        )
-        effect_result = StatisticalResult(
-            test_name="cohens_d", statistic=0.8, details={"interpretation": "medium"}
-        )
+        ttest_result = StatisticalResult(test_name="t-test", statistic=2.5, p_value=0.01, significant=True)
+        effect_result = StatisticalResult(test_name="cohens_d", statistic=0.8, details={"interpretation": "medium"})
         summary = analyzer._generate_summary(ttest_result, effect_result)
         assert "Statistical Analysis Summary" in summary
         assert "significant" in summary.lower()

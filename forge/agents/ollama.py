@@ -190,12 +190,16 @@ class OpenSourceAgent(BaseAgent):
 
     def __init__(self, config: AgentConfig):
         super().__init__(config)
-        self.provider = config.provider or config.metadata.get("provider", os.environ.get("OPEN_SOURCE_PROVIDER", "ollama"))
+        self.provider = config.provider or config.metadata.get(
+            "provider", os.environ.get("OPEN_SOURCE_PROVIDER", "ollama")
+        )
         self.model = config.model or config.metadata.get(
             "model",
-            os.environ.get("OLLAMA_MODEL", "llama3.1")
-            if self.provider == "ollama"
-            else os.environ.get("VLLM_MODEL", "meta-llama/Llama-3.1-8B-Instruct"),
+            (
+                os.environ.get("OLLAMA_MODEL", "llama3.1")
+                if self.provider == "ollama"
+                else os.environ.get("VLLM_MODEL", "meta-llama/Llama-3.1-8B-Instruct")
+            ),
         )
         self.max_steps = config.max_steps or config.metadata.get("max_steps", 50)
         self.temperature = config.temperature or config.metadata.get("temperature", 0.0)
@@ -221,15 +225,12 @@ class OpenSourceAgent(BaseAgent):
                     base_url=self.api_url,
                 )
                 self._available = True
-                logger.info(
-                    "Open-source agent initialized: %s via %s", self.model, self.provider
-                )
+                logger.info("Open-source agent initialized: %s via %s", self.model, self.provider)
             except ImportError:
                 logger.warning("OpenAI SDK not installed for %s agent", self.provider)
         else:
             logger.warning(
-                "%s server not reachable at %s. "
-                "OpenSourceAgent will return error trajectory.",
+                "%s server not reachable at %s. " "OpenSourceAgent will return error trajectory.",
                 self.provider,
                 self.base_url,
             )
@@ -368,9 +369,7 @@ class OpenSourceAgent(BaseAgent):
         trajectory.status = "completed"
         return trajectory
 
-    def _execute_tool(
-        self, tool_name: str, tool_input: dict[str, Any], workspace: Path
-    ) -> dict[str, Any]:
+    def _execute_tool(self, tool_name: str, tool_input: dict[str, Any], workspace: Path) -> dict[str, Any]:
         """Execute a tool call inline."""
         try:
             if tool_name == "list_files":
@@ -402,9 +401,7 @@ class OpenSourceAgent(BaseAgent):
                         content = py_file.read_text(encoding="utf-8", errors="replace")
                         for i, line in enumerate(content.splitlines(), 1):
                             if pattern in line:
-                                results.append(
-                                    f"{py_file.relative_to(workspace)}:{i}: {line.strip()}"
-                                )
+                                results.append(f"{py_file.relative_to(workspace)}:{i}: {line.strip()}")
                     except Exception:
                         pass
                 return {"output": json.dumps({"matches": results[:50]}), "success": True}
@@ -438,8 +435,12 @@ class OpenSourceAgent(BaseAgent):
                 cmd = tool_input.get("command", "")
                 timeout = tool_input.get("timeout", 30)
                 result = subprocess.run(
-                    cmd, shell=True, cwd=str(workspace),
-                    capture_output=True, text=True, timeout=timeout,
+                    cmd,
+                    shell=True,
+                    cwd=str(workspace),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
                 )
                 output = result.stdout
                 if result.stderr:
@@ -452,7 +453,10 @@ class OpenSourceAgent(BaseAgent):
                 test_path = tool_input.get("test_path", str(workspace))
                 result = subprocess.run(
                     ["python", "-m", "pytest", test_path, "-v", "--tb=short"],
-                    cwd=str(workspace), capture_output=True, text=True, timeout=60,
+                    cwd=str(workspace),
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
                 )
                 output = result.stdout
                 if result.stderr:

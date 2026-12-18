@@ -10,8 +10,6 @@ Tests for:
 - K8SSandboxManager
 """
 
-import pytest
-
 
 class TestClaudeAgent:
     """Test ClaudeAgent initialization and graceful fallback."""

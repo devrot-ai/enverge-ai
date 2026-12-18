@@ -49,7 +49,7 @@ class RunOrchestrator:
         self,
         artifacts_dir: str | None = None,
     ):
-        self.artifacts_dir = Path(artifacts_dir) if artifacts_dir else Path("runs")
+        self.artifacts_dir = (Path(artifacts_dir) if artifacts_dir else Path("runs")).resolve()
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self.verifier = Verifier()
         self.world_validator = WorldValidator()
@@ -88,6 +88,13 @@ class RunOrchestrator:
             logger.info(f"Running agent {agent.agent_id} on task {task.task_id}")
             trajectory = agent.execute(task, workspace_dir, run_config)
             result.trajectory = trajectory
+            result.step_count = len(trajectory.steps)
+            result.agent_made_changes = any(
+                s.tool_name in ("write_file", "edit_file") and not s.error for s in trajectory.steps
+            )
+            result.metadata["capabilities"] = list(task.capabilities or [])
+            result.metadata["mutation_id"] = world.mutation_id
+            result.metadata["template_name"] = world.template_name
 
             # Check if agent believes it succeeded
             for step in trajectory.steps:
@@ -96,7 +103,11 @@ class RunOrchestrator:
                     break
 
             # Verify independently
-            verification = self.verifier.verify(workspace_dir, world)
+            verification = self.verifier.verify(
+                workspace_dir,
+                world,
+                hidden_tests_dir=world_dir / ".hidden_tests",
+            )
             result.verification = verification
 
             # Determine status
@@ -144,7 +155,7 @@ class RunOrchestrator:
             Path to the new workspace.
         """
         workspace_dir = self.artifacts_dir / f"workspace_{run_id}"
-        shutil.copytree(world_dir, workspace_dir, symlinks=True)
+        shutil.copytree(world_dir, workspace_dir, symlinks=True, ignore=_ignore_agent_private_files)
         return workspace_dir
 
     def _diagnose(
@@ -256,3 +267,8 @@ class RunOrchestrator:
                 shutil.rmtree(workspace_dir, ignore_errors=True)
             except Exception as e:
                 logger.warning(f"Failed to cleanup workspace {workspace_dir}: {e}")
+
+
+def _ignore_agent_private_files(directory: str, names: list[str]) -> list[str]:
+    """Keep hidden tests and symlinks out of the agent's workspace."""
+    return [name for name in names if name == ".hidden_tests" or (Path(directory) / name).is_symlink()]

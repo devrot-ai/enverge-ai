@@ -29,9 +29,9 @@ RUN mkdir -p /workspace && chown appuser:appuser /workspace
 
 # Install Python packages needed for test execution
 RUN pip install --no-cache-dir \
-    pytest>=7.4.0 \
-    pytest-asyncio>=0.21.0 \
-    coverage>=7.3.0
+    'pytest>=7.4.0' \
+    'pytest-asyncio>=0.21.0' \
+    'coverage>=7.3.0'
 
 # Switch to non-root user
 USER appuser

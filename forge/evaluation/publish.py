@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import yaml
 
@@ -72,9 +72,7 @@ class BenchmarkPublisher:
     def _save_baselines(self) -> None:
         """Save baselines to YAML file."""
         self.baselines_path.parent.mkdir(parents=True, exist_ok=True)
-        self.baselines_path.write_text(
-            yaml.dump(self.baselines, default_flow_style=False), encoding="utf-8"
-        )
+        self.baselines_path.write_text(yaml.dump(self.baselines, default_flow_style=False), encoding="utf-8")
 
     def generate_report(
         self,
@@ -149,35 +147,41 @@ class BenchmarkPublisher:
         if regression:
             lines.extend([regression, ""])
 
-        lines.extend([
-            "## Pass Rate by Template",
-            "",
-            "| Template | Passed | Total | Rate |",
-            "|----------|--------|-------|------|",
-        ])
+        lines.extend(
+            [
+                "## Pass Rate by Template",
+                "",
+                "| Template | Passed | Total | Rate |",
+                "|----------|--------|-------|------|",
+            ]
+        )
         for template, stats in sorted(template_stats.items()):
             rate = stats["passed"] / stats["total"] if stats["total"] > 0 else 0
             lines.append(f"| {template} | {stats['passed']} | {stats['total']} | {rate:.1%} |")
 
-        lines.extend([
-            "",
-            "## Pass Rate by Difficulty",
-            "",
-            "| Difficulty | Passed | Total | Rate |",
-            "|------------|--------|-------|------|",
-        ])
+        lines.extend(
+            [
+                "",
+                "## Pass Rate by Difficulty",
+                "",
+                "| Difficulty | Passed | Total | Rate |",
+                "|------------|--------|-------|------|",
+            ]
+        )
         for difficulty, stats in sorted(difficulty_stats.items()):
             rate = stats["passed"] / stats["total"] if stats["total"] > 0 else 0
             lines.append(f"| {difficulty} | {stats['passed']} | {stats['total']} | {rate:.1%} |")
 
         if failure_stats:
-            lines.extend([
-                "",
-                "## Failure Categories",
-                "",
-                "| Category | Count |",
-                "|----------|-------|",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "## Failure Categories",
+                    "",
+                    "| Category | Count |",
+                    "|----------|-------|",
+                ]
+            )
             for category, count in sorted(failure_stats.items(), key=lambda x: -x[1]):
                 lines.append(f"| {category} | {count} |")
 
@@ -255,7 +259,7 @@ class BenchmarkPublisher:
         self.baselines[agent_type] = pass_rate
         self._save_baselines()
 
-    def get_baseline(self, agent_type: str) -> Optional[float]:
+    def get_baseline(self, agent_type: str) -> float | None:
         """Get baseline for an agent type.
 
         Args:

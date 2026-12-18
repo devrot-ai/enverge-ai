@@ -4,9 +4,9 @@ Analyzes tool call patterns, failure modes, and agent trajectories
 to understand how agents behave across different tasks.
 """
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 
 @dataclass
@@ -26,7 +26,7 @@ class FailureMode:
 
     category: str
     count: int
-    example_task_ids: List[str] = field(default_factory=list)
+    example_task_ids: list[str] = field(default_factory=list)
     description: str = ""
 
 
@@ -36,11 +36,11 @@ class BehaviorProfile:
 
     agent_type: str
     total_runs: int = 0
-    tool_patterns: List[ToolPattern] = field(default_factory=list)
-    failure_modes: List[FailureMode] = field(default_factory=list)
+    tool_patterns: list[ToolPattern] = field(default_factory=list)
+    failure_modes: list[FailureMode] = field(default_factory=list)
     pass_rate: float = 0.0
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "agent_type": self.agent_type,
             "total_runs": self.total_runs,
@@ -101,11 +101,9 @@ class BehaviorAnalyzer:
     """Analyze agent behavior from trajectories."""
 
     def __init__(self):
-        self._profiles: Dict[str, BehaviorProfile] = {}
+        self._profiles: dict[str, BehaviorProfile] = {}
 
-    def analyze(
-        self, trajectories: List[Dict[str, Any]]
-    ) -> Dict[str, BehaviorProfile]:
+    def analyze(self, trajectories: list[dict[str, Any]]) -> dict[str, BehaviorProfile]:
         """Analyze tool call patterns and failure modes from trajectories.
 
         Args:
@@ -120,7 +118,7 @@ class BehaviorAnalyzer:
             Dict mapping agent_type to BehaviorProfile.
         """
         # Group by agent type
-        by_agent: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for traj in trajectories:
             agent_type = traj.get("agent_type", "unknown")
             by_agent[agent_type].append(traj)
@@ -131,16 +129,14 @@ class BehaviorAnalyzer:
 
         return dict(self._profiles)
 
-    def _analyze_agent(
-        self, agent_type: str, trajectories: List[Dict[str, Any]]
-    ) -> BehaviorProfile:
+    def _analyze_agent(self, agent_type: str, trajectories: list[dict[str, Any]]) -> BehaviorProfile:
         """Analyze behavior for a single agent type."""
         total = len(trajectories)
         passed = sum(1 for t in trajectories if t.get("passed"))
         pass_rate = passed / total if total > 0 else 0.0
 
         # Tool patterns
-        tool_stats: Dict[str, Dict[str, Any]] = defaultdict(
+        tool_stats: dict[str, dict[str, Any]] = defaultdict(
             lambda: {"count": 0, "success": 0, "failure": 0, "total_ms": 0.0}
         )
         for traj in trajectories:
@@ -168,7 +164,7 @@ class BehaviorAnalyzer:
             )
 
         # Failure modes
-        failure_counter: Dict[str, List[str]] = defaultdict(list)
+        failure_counter: dict[str, list[str]] = defaultdict(list)
         for traj in trajectories:
             if not traj.get("passed"):
                 cat = traj.get("failure_category", "unknown")
@@ -194,7 +190,7 @@ class BehaviorAnalyzer:
             pass_rate=pass_rate,
         )
 
-    def get_tool_patterns(self, agent_type: str) -> List[ToolPattern]:
+    def get_tool_patterns(self, agent_type: str) -> list[ToolPattern]:
         """Get tool usage patterns for an agent.
 
         Args:
@@ -208,7 +204,7 @@ class BehaviorAnalyzer:
             return []
         return sorted(profile.tool_patterns, key=lambda x: x.call_count, reverse=True)
 
-    def get_failure_modes(self, agent_type: str) -> List[FailureMode]:
+    def get_failure_modes(self, agent_type: str) -> list[FailureMode]:
         """Get failure modes for an agent.
 
         Args:

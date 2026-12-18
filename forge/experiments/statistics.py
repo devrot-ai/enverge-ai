@@ -296,12 +296,11 @@ class StatisticalAnalyzer:
                     "n": len(group_a),
                     "mean": round(sum(group_a) / len(group_a), 4) if group_a else 0,
                     "std": round(
-                        math.sqrt(
-                            sum((x - sum(group_a) / len(group_a)) ** 2 for x in group_a)
-                            / (len(group_a) - 1)
-                        )
-                        if len(group_a) >= 2
-                        else 0,
+                        (
+                            math.sqrt(sum((x - sum(group_a) / len(group_a)) ** 2 for x in group_a) / (len(group_a) - 1))
+                            if len(group_a) >= 2
+                            else 0
+                        ),
                         4,
                     ),
                     "confidence_interval": ci_a.details,
@@ -310,12 +309,11 @@ class StatisticalAnalyzer:
                     "n": len(group_b),
                     "mean": round(sum(group_b) / len(group_b), 4) if group_b else 0,
                     "std": round(
-                        math.sqrt(
-                            sum((x - sum(group_b) / len(group_b)) ** 2 for x in group_b)
-                            / (len(group_b) - 1)
-                        )
-                        if len(group_b) >= 2
-                        else 0,
+                        (
+                            math.sqrt(sum((x - sum(group_b) / len(group_b)) ** 2 for x in group_b) / (len(group_b) - 1))
+                            if len(group_b) >= 2
+                            else 0
+                        ),
                         4,
                     ),
                     "confidence_interval": ci_b.details,
@@ -358,22 +356,17 @@ class StatisticalAnalyzer:
             )
 
         interpretation = effect_result.details.get("interpretation", "unknown")
-        lines.append(
-            f"- **Effect size**: Cohen's d = {effect_result.statistic:.4f} ({interpretation})"
-        )
+        lines.append(f"- **Effect size**: Cohen's d = {effect_result.statistic:.4f} ({interpretation})")
         lines.append("")
 
         if ttest_result.significant and abs(effect_result.statistic) >= 0.5:
             lines.append("Conclusion: There is a statistically significant difference between groups.")
         elif ttest_result.significant:
             lines.append(
-                "Conclusion: There is a statistically significant difference, "
-                "but the effect size is small."
+                "Conclusion: There is a statistically significant difference, " "but the effect size is small."
             )
         else:
-            lines.append(
-                "Conclusion: No statistically significant difference detected between groups."
-            )
+            lines.append("Conclusion: No statistically significant difference detected between groups.")
 
         return "\n".join(lines)
 
@@ -427,10 +420,7 @@ class StatisticalAnalyzer:
 
         # Welch-Satterthwaite degrees of freedom
         num = (var_a / len(group_a) + var_b / len(group_b)) ** 2
-        den = (
-            (var_a / len(group_a)) ** 2 / (len(group_a) - 1)
-            + (var_b / len(group_b)) ** 2 / (len(group_b) - 1)
-        )
+        den = (var_a / len(group_a)) ** 2 / (len(group_a) - 1) + (var_b / len(group_b)) ** 2 / (len(group_b) - 1)
         df = num / den if den > 0 else len(group_a) + len(group_b) - 2
 
         # Approximate p-value using t-distribution approximation
@@ -516,9 +506,7 @@ class StatisticalAnalyzer:
             return 1.0
 
         # Wilson-Hilferty transformation to normal
-        z = (
-            (chi2 / df) ** (1 / 3) - (1 - 2 / (9 * df))
-        ) / math.sqrt(2 / (9 * df))
+        z = ((chi2 / df) ** (1 / 3) - (1 - 2 / (9 * df))) / math.sqrt(2 / (9 * df))
 
         p = 1 - self._normal_cdf(z)
         return max(0.0, min(1.0, p))

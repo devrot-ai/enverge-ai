@@ -18,7 +18,7 @@ If Docker is unavailable, ForgeLab displays a clear setup error. **It never fall
 | CPU | Configurable limit (default: 1.0) | Prevents resource exhaustion |
 | Timeouts | Configurable per-run (default: 300s) | Prevents infinite loops |
 | Filesystem | Read-only base, writable workspace only | Limits write access |
-| Capabilities | Dropped all, added minimal set | Principle of least privilege |
+| Capabilities | All Linux capabilities dropped | Principle of least privilege |
 | Privilege escalation | Prevented (`--security-opt no-new-privileges`) | Blocks setuid/setgid |
 | Docker socket | Never mounted | Prevents container escape |
 
@@ -27,17 +27,22 @@ If Docker is unavailable, ForgeLab displays a clear setup error. **It never fall
 ```python
 # forge/sandbox/policies.py
 SandboxPolicy(
+    image="forgelab/sandbox:python3.11",
     memory_limit="512m",
     cpu_limit=1.0,
-    network_mode="none",
-    user="1000:1000",
-    read_only_root=True,
+    network_disabled=True,
+    non_root_user=True,
+    user_id=1000,
+    group_id=1000,
+    read_only_rootfs=True,
     no_new_privileges=True,
-    cap_drop=["ALL"],
-    cap_add=[],
-    tmpfs=["/tmp"],
+    dropped_capabilities=["ALL"],
+    process_limit=100,
+    tmpfs_size="128m",
 )
 ```
+
+Build the image with `docker build -f Dockerfile.sandbox -t forgelab/sandbox:python3.11 .`. ForgeLab requires a reachable Docker daemon and this image before running repository tests or custom agent scripts; it does not fall back to host execution.
 
 ### Workspace Isolation
 
@@ -76,7 +81,7 @@ Agents have access to a controlled set of tools:
 | `inspect_git_diff` | View code changes | Read-only |
 | `finish_task` | Signal completion | No side effects |
 
-**No unrestricted shell access.** The `run_public_tests` tool runs commands from a controlled allowlist inside the sandbox.
+Agent tools do not execute commands on the host. Test tools use fixed pytest commands, and adapters that expose a shell run it only inside the restricted, no-network container.
 
 ### Input Validation
 
@@ -86,7 +91,7 @@ All tool arguments are validated against strict Pydantic schemas before executio
 
 - API keys are stored in environment variables, never in code or configuration files.
 - API keys are **never** logged.
-- API keys are **never** mounted into agent containers.
+- Host API keys are **never** inherited by agent containers; only explicitly supplied `ScriptAgent.extra_env` values are forwarded, and callers must not pass credentials there.
 - API keys are **never** stored in the database.
 - `.env.example` provides templates without real credentials.
 

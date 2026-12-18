@@ -7,7 +7,7 @@ If pass rate is high, difficulty increases. If low, it decreases.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -217,10 +217,7 @@ class AutoScaler:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize state to dictionary."""
-        return {
-            key: value
-            for key, value in self._history.items()
-        }
+        return {key: value for key, value in self._history.items()}
 
     def from_dict(self, data: dict[str, Any]) -> None:
         """Load state from dictionary.
@@ -228,7 +225,4 @@ class AutoScaler:
         Args:
             data: Serialized state.
         """
-        self._history = {
-            tuple(key.split(",", 1)): value
-            for key, value in data.items()
-        }
+        self._history = {tuple(key.split(",", 1)): value for key, value in data.items()}

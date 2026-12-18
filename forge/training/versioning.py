@@ -8,7 +8,7 @@ with metadata and the actual data as JSONL.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -137,9 +137,7 @@ class DatasetVersioner:
                 examples.append(json.loads(line))
         return examples
 
-    def diff_versions(
-        self, tag_a: str, tag_b: str
-    ) -> dict[str, Any]:
+    def diff_versions(self, tag_a: str, tag_b: str) -> dict[str, Any]:
         """Compare two versions and return the differences.
 
         Args:

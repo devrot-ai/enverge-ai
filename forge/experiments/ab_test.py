@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -232,9 +232,7 @@ class ABTestRunner:
             agent_b_duration_mean=mean_b,
         )
 
-    def _two_proportion_ztest(
-        self, x1: int, n1: int, x2: int, n2: int
-    ) -> float:
+    def _two_proportion_ztest(self, x1: int, n1: int, x2: int, n2: int) -> float:
         """Two-proportion z-test for comparing pass rates.
 
         Args:

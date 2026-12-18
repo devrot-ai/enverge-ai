@@ -224,9 +224,7 @@ class CrossTemplateAnalyzer:
             Dictionary with full analysis results.
         """
         return {
-            "cross_template_mutations": [
-                r.to_dict() for r in self.get_cross_template_mutations(all_mutations)
-            ],
+            "cross_template_mutations": [r.to_dict() for r in self.get_cross_template_mutations(all_mutations)],
             "capability_coverage": self.get_capability_coverage(all_mutations),
             "template_coverage": self.get_template_coverage(all_mutations),
         }

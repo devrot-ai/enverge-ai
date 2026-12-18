@@ -182,18 +182,14 @@ class Leaderboard:
                     ranking.difficulties[entry.difficulty] = 0
                 ranking.difficulties[entry.difficulty] += 1
 
-            ranking.avg_duration = (
-                total_duration / ranking.total_runs if ranking.total_runs else 0.0
-            )
+            ranking.avg_duration = total_duration / ranking.total_runs if ranking.total_runs else 0.0
             rankings.append(ranking)
 
         # Sort by pass rate descending
         rankings.sort(key=lambda r: r.pass_rate, reverse=True)
         return rankings
 
-    def compare_agents(
-        self, agent_types: list[str], template: str | None = None
-    ) -> dict[str, Any]:
+    def compare_agents(self, agent_types: list[str], template: str | None = None) -> dict[str, Any]:
         """Compare multiple agents side by side.
 
         Args:
@@ -274,17 +270,10 @@ class Leaderboard:
         rankings = self.get_rankings()
 
         lines = ["# Benchmark Leaderboard", ""]
-        lines.append(
-            f"**Total Entries:** {len(self._entries)} | "
-            f"**Agents:** {len(rankings)}"
-        )
+        lines.append(f"**Total Entries:** {len(self._entries)} | " f"**Agents:** {len(rankings)}")
         lines.append("")
-        lines.append(
-            "| Rank | Agent | Runs | Passed | Failed | Pass Rate | Avg Duration |"
-        )
-        lines.append(
-            "|------|-------|------|--------|--------|-----------|--------------|"
-        )
+        lines.append("| Rank | Agent | Runs | Passed | Failed | Pass Rate | Avg Duration |")
+        lines.append("|------|-------|------|--------|--------|-----------|--------------|")
 
         for i, ranking in enumerate(rankings, 1):
             lines.append(
@@ -303,9 +292,7 @@ class Leaderboard:
 
         try:
             data = json.loads(self.data_file.read_text(encoding="utf-8"))
-            self._entries = [
-                LeaderboardEntry.from_dict(entry) for entry in data.get("entries", [])
-            ]
+            self._entries = [LeaderboardEntry.from_dict(entry) for entry in data.get("entries", [])]
         except (json.JSONDecodeError, KeyError):
             self._entries = []
 
@@ -315,6 +302,4 @@ class Leaderboard:
             "entries": [e.to_dict() for e in self._entries],
             "updated_at": datetime.utcnow().isoformat(),
         }
-        self.data_file.write_text(
-            json.dumps(data, indent=2, default=str), encoding="utf-8"
-        )
+        self.data_file.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")

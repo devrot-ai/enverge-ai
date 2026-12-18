@@ -12,10 +12,16 @@ from __future__ import annotations
 
 import logging
 import os
+import posixpath
+import shlex
 import shutil
+import subprocess
 import tempfile
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
+
+from forge.sandbox.policies import SandboxPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -23,33 +29,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Security Policies
 # ---------------------------------------------------------------------------
-
-
-@dataclass
-class SandboxPolicy:
-    """Security policy for a sandbox container.
-
-    Attributes:
-        memory_limit: Memory limit (e.g. "512m", "1g").
-        cpu_limit: CPU limit (e.g. 0.5 for half a core).
-        timeout_seconds: Maximum execution time per command.
-        network_disabled: Whether to disable network access.
-        read_only_root: Whether to mount root filesystem as read-only.
-        non_root_user: UID/GID for the non-root user.
-        allowed_commands: Whitelist of allowed commands (None = all).
-        max_processes: Maximum number of processes.
-        workspace_path: Path inside the container for the workspace.
-    """
-
-    memory_limit: str = "512m"
-    cpu_limit: float = 1.0
-    timeout_seconds: int = 120
-    network_disabled: bool = True
-    read_only_root: bool = True
-    non_root_user: tuple[int, int] = (1000, 1000)
-    allowed_commands: list[str] | None = None
-    max_processes: int = 50
-    workspace_path: str = "/workspace"
 
 
 # ---------------------------------------------------------------------------
@@ -97,11 +76,18 @@ class SandboxExecutor:
         """Whether Docker is available for sandbox execution."""
         return self._docker_available
 
-    def create(self, workspace_path: str) -> str:
+    def create(
+        self,
+        workspace_path: str,
+        read_only_mounts: dict[str, str] | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> str:
         """Create a sandbox container with the given workspace.
 
         Args:
-            workspace_path: Path to the workspace directory on the host.
+            workspace_path: Path to the writable workspace directory on the host.
+            read_only_mounts: Optional host path to container path bind mounts.
+            environment: Additional explicitly supplied container environment.
 
         Returns:
             The container ID.
@@ -125,36 +111,69 @@ class SandboxExecutor:
 
             workspace_path = os.path.abspath(workspace_path)
             self._workspace_path = workspace_path
+            workspace_mount = PurePosixPath(posixpath.normpath(self.policy.workspace_path))
+            if not workspace_mount.is_absolute() or workspace_mount == PurePosixPath("/"):
+                raise SandboxError("Sandbox workspace path must be an absolute non-root path")
 
             # Build container kwargs with security policies
             container_kwargs: dict[str, Any] = {
-                "image": "python:3.11-slim",
+                "image": self.policy.image,
                 "command": ["tail", "-f", "/dev/null"],  # Keep container running
                 "detach": True,
                 "stdin_open": True,
                 "tty": True,
                 "mem_limit": self.policy.memory_limit,
-                "cpu_quota": int(self.policy.cpu_limit * 100000),
-                "working_dir": self.policy.workspace_path,
-                "user": f"{self.policy.non_root_user[0]}:{self.policy.non_root_user[1]}",
+                "memswap_limit": self.policy.memory_limit,
+                "cpu_period": 100000,
+                "cpu_quota": int(float(self.policy.cpu_limit) * 100000),
+                "pids_limit": self.policy.process_limit,
+                "read_only": self.policy.read_only_rootfs,
+                "cap_drop": self.policy.dropped_capabilities,
+                "security_opt": ["no-new-privileges:true"] if self.policy.no_new_privileges else [],
+                "working_dir": str(workspace_mount),
+                "user": f"{self.policy.user_id}:{self.policy.group_id}" if self.policy.non_root_user else None,
                 "environment": {
                     "PYTHONUNBUFFERED": "1",
                     "PATH": "/usr/local/bin:/usr/bin:/bin",
+                    **(environment or {}),
                 },
+                "labels": {"forgelab": "true"},
             }
 
             # Disable network
             if self.policy.network_disabled:
-                container_kwargs["network_disabled"] = True
+                container_kwargs["network_mode"] = "none"
 
-            # Mount workspace
+            # Keep the container root read-only but let the agent modify only
+            # its assigned workspace. Extra mounts are always read-only.
             volumes = {
                 workspace_path: {
-                    "bind": self.policy.workspace_path,
-                    "mode": "ro" if self.policy.read_only_root else "rw",
+                    "bind": str(workspace_mount),
+                    "mode": "rw",
                 }
             }
+            for host_path, container_path in (read_only_mounts or {}).items():
+                host_path = os.path.abspath(host_path)
+                if not os.path.exists(host_path):
+                    raise SandboxError(f"Read-only mount source does not exist: {host_path}")
+                if Path(host_path).is_symlink():
+                    raise SandboxError(f"Read-only mount source cannot be a symlink: {host_path}")
+                container_mount = PurePosixPath(posixpath.normpath(container_path))
+                if not container_mount.is_absolute():
+                    raise SandboxError(f"Read-only mount target must be absolute: {container_path}")
+                try:
+                    container_mount.relative_to(workspace_mount)
+                except ValueError as e:
+                    raise SandboxError(f"Read-only mounts must stay under {workspace_mount}") from e
+                if container_mount == workspace_mount:
+                    raise SandboxError("Read-only mounts cannot replace the writable workspace")
+                volumes[host_path] = {"bind": str(container_mount), "mode": "ro"}
             container_kwargs["volumes"] = volumes
+            container_kwargs["tmpfs"] = {
+                "/tmp": f"rw,noexec,nosuid,size={self.policy.tmpfs_size}",
+            }
+            if container_kwargs["user"] is None:
+                container_kwargs.pop("user")
 
             container = client.containers.run(**container_kwargs)
             self._container_id = container.id
@@ -166,7 +185,7 @@ class SandboxExecutor:
 
     def execute(
         self,
-        command: str,
+        command: str | list[str] | tuple[str, ...],
         timeout: int | None = None,
         workdir: str | None = None,
     ) -> ExecutionResult:
@@ -186,37 +205,42 @@ class SandboxExecutor:
         if not self._container_id:
             raise SandboxError("No sandbox container running. Call create() first.")
 
-        timeout = timeout or self.policy.timeout_seconds
+        timeout = self.policy.timeout_seconds if timeout is None else timeout
+        if timeout <= 0:
+            raise SandboxError("Command timeout must be greater than zero")
+
+        command_args = shlex.split(command) if isinstance(command, str) else list(command)
+        if not command_args:
+            raise SandboxError("Cannot execute an empty command")
 
         # Check command against allowlist
         if self.policy.allowed_commands is not None:
-            cmd_base = command.split()[0] if command else ""
+            cmd_base = os.path.basename(command_args[0])
             if cmd_base not in self.policy.allowed_commands:
                 raise SandboxError(f"Command '{cmd_base}' not in allowed list: " f"{self.policy.allowed_commands}")
 
         try:
-            import docker
-
-            client = docker.from_env()
-            container = client.containers.get(self._container_id)
-
-            result = container.exec_run(
-                command,
-                workdir=workdir or self.policy.workspace_path,
-                demux=True,
+            working_dir = workdir or self.policy.workspace_path
+            result = subprocess.run(
+                ["docker", "exec", "-w", working_dir, self._container_id, *command_args],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
             )
-
-            stdout = result.output[0].decode("utf-8", errors="replace") if result.output[0] else ""
-            stderr = result.output[1].decode("utf-8", errors="replace") if result.output[1] else ""
 
             return ExecutionResult(
-                exit_code=result.exit_code,
-                stdout=stdout,
-                stderr=stderr,
-                command=command,
+                exit_code=result.returncode,
+                stdout=result.stdout,
+                stderr=result.stderr,
+                command=shlex.join(command_args),
             )
 
+        except subprocess.TimeoutExpired as e:
+            self.cleanup()
+            raise SandboxError(f"Command timed out after {timeout} seconds") from e
         except Exception as e:
+            if isinstance(e, SandboxError):
+                raise
             raise SandboxError(f"Command execution failed: {e}") from e
 
     def copy_from(self, container_path: str, host_path: str) -> None:
@@ -236,14 +260,27 @@ class SandboxExecutor:
             container = client.containers.get(self._container_id)
 
             tar_data, _ = container.get_archive(container_path)
-            # Extract from tar
             import io
             import tarfile
 
             tar = tarfile.open(fileobj=io.BytesIO(b"".join(tar_data)))
+            destination_dir = Path(os.path.dirname(host_path) or ".").resolve()
             for member in tar.getmembers():
-                member.name = os.path.basename(member.name)
-                tar.extract(member, os.path.dirname(host_path) or ".")
+                member_name = os.path.basename(member.name)
+                if member_name in {"", ".", ".."} or not (member.isfile() or member.isdir()):
+                    continue
+                destination = (destination_dir / member_name).resolve()
+                if not destination.is_relative_to(destination_dir):
+                    continue
+                if member.isdir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                    continue
+                source = tar.extractfile(member)
+                if source is None:
+                    continue
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with source, destination.open("wb") as output:
+                    shutil.copyfileobj(source, output)
             tar.close()
 
         except Exception as e:
@@ -259,7 +296,10 @@ class SandboxExecutor:
 
             client = docker.from_env()
             container = client.containers.get(self._container_id)
-            container.stop(timeout=5)
+            try:
+                container.stop(timeout=5)
+            except Exception:
+                logger.debug("Sandbox container was already stopped", exc_info=True)
             container.remove(force=True)
             logger.info(f"Cleaned up sandbox container {self._container_id[:12]}")
         except Exception as e:
@@ -330,7 +370,13 @@ class SandboxManager:
         # Create a temporary writable workspace
         workspace = tempfile.mkdtemp(prefix=f"forgelab_sandbox_{sandbox_id}_")
         # Copy world to workspace
-        shutil.copytree(world_path, os.path.join(workspace, "repo"), dirs_exist_ok=True)
+        shutil.copytree(
+            world_path,
+            os.path.join(workspace, "repo"),
+            dirs_exist_ok=True,
+            symlinks=True,
+            ignore=_ignore_agent_private_files,
+        )
 
         executor = SandboxExecutor(policy=self.policy)
         if not executor.is_available:
@@ -339,7 +385,11 @@ class SandboxManager:
                 "Docker is not available.  Cannot create sandbox. " "Install Docker and ensure the daemon is running."
             )
 
-        executor.create(os.path.join(workspace, "repo"))
+        try:
+            executor.create(os.path.join(workspace, "repo"))
+        except Exception:
+            shutil.rmtree(workspace, ignore_errors=True)
+            raise
         self._sandboxes[sandbox_id] = executor
         self._workspaces[sandbox_id] = workspace
         logger.info(f"Created sandbox {sandbox_id} for world {world_path}")
@@ -381,7 +431,13 @@ class SandboxManager:
             # Clean and re-copy
             if os.path.exists(repo_path):
                 shutil.rmtree(repo_path, ignore_errors=True)
-            shutil.copytree(world_path, repo_path, dirs_exist_ok=True)
+            shutil.copytree(
+                world_path,
+                repo_path,
+                dirs_exist_ok=True,
+                symlinks=True,
+                ignore=_ignore_agent_private_files,
+            )
             logger.info(f"Reset sandbox {sandbox_id} from {world_path}")
 
     def cleanup_sandbox(self, sandbox_id: str) -> None:
@@ -404,6 +460,11 @@ class SandboxManager:
         """Clean up all sandboxes."""
         for sandbox_id in list(self._sandboxes.keys()):
             self.cleanup_sandbox(sandbox_id)
+
+
+def _ignore_agent_private_files(directory: str, names: list[str]) -> list[str]:
+    """Keep hidden tests and symlinks out of agent sandboxes."""
+    return [name for name in names if name == ".hidden_tests" or (Path(directory) / name).is_symlink()]
 
 
 # ---------------------------------------------------------------------------

@@ -164,7 +164,7 @@ class TaskQueue:
     def _load(self) -> None:
         """Load queue state from JSON file."""
         try:
-            with open(self.persist_path, "r", encoding="utf-8") as f:
+            with open(self.persist_path, encoding="utf-8") as f:
                 data = json.load(f)
             self._paused = data.get("paused", False)
             # Tasks are loaded without TaskSpec objects (they need to be

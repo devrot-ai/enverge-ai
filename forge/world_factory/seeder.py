@@ -542,55 +542,45 @@ def _register_mutations() -> None:
         }
     )
 
-    # Mutation 15: Django App - SQL injection via string formatting
-    register_mutation(
-        {
-            "id": "sql_injection",
-            "name": "SQL Injection via String Formatting",
-            "description": (
-                "The QuerySet.raw_query method uses string replacement for "
-                "parameters instead of proper parameterization, allowing SQL injection."
-            ),
-            "target_file": "app.py",
-            "search_pattern": (
-                r"    def raw_query\(self, sql: str, params: Tuple = \(\)\) -> List\[Dict\[str, Any\]\]:\n"
-                r"        \"\"\"Execute a raw SQL-like query string\.\n"
-                r"\n"
-                r"        WARNING: This method constructs queries from strings\.\n"
-                r"        \"\"\"\n"
-                r"        # BUG: sql_injection - no parameterization\n"
-                r"        query = sql\n"
-                r"        for param in params:\n"
-                r"            query = query\.replace\(\"\\?\", str\(param\), 1\)\n"
-                r"        # Simulate query execution by parsing simple SELECT\n"
-                r"        return self\._records\[:\]  # Simplified for pure Python"
-            ),
-            "replace_with": (
-                "    def raw_query(self, sql: str, params: Tuple = ()) -> List[Dict[str, Any]]:\n"
-                '        """Execute a raw SQL-like query string.\n'
-                "\n"
-                "        WARNING: This method constructs queries from strings.\n"
-                '        """\n'
-                "        # BUG: String concatenation allows SQL injection\n"
-                "        query = sql\n"
-                "        for param in params:\n"
-                '            query = query.replace("?", str(param), 1)\n'
-                "        # Simulate query execution by parsing simple SELECT\n"
-                "        return self._records[:]  # Simplified for pure Python"
-            ),
-            "reference_fix": (
-                "    def raw_query(self, sql: str, params: Tuple = ()) -> List[Dict[str, Any]]:\n"
-                '        """Execute a raw SQL-like query string.\n'
-                "\n"
-                "        WARNING: This method constructs queries from strings.\n"
-                '        """\n'
-                "        # Use parameterized queries in production\n"
-                "        return self._records[:]"
-            ),
-            "capabilities": ["debugging", "security", "python_testing"],
-            "difficulty": 3,
-        }
-    )
+    # Mutation 15: Django App - SQL injection via string formatting (stored as variant on sql_injection below)
+    django_sql_injection_variant = {
+        "target_file": "app.py",
+        "search_pattern": (
+            r"    def raw_query\(self, sql: str, params: Tuple = \(\)\) -> List\[Dict\[str, Any\]\]:\n"
+            r'        """Execute a raw SQL-like query string\.\n'
+            r"\n"
+            r"        WARNING: This method constructs queries from strings\.\n"
+            r'        """\n'
+            r"        # BUG: sql_injection - no parameterization\n"
+            r"        query = sql\n"
+            r"        for param in params:\n"
+            r'            query = query\.replace\("\?", str\(param\), 1\)\n'
+            r"        # Simulate query execution by parsing simple SELECT\n"
+            r"        return self\._records\[:\]  # Simplified for pure Python"
+        ),
+        "replace_with": (
+            "    def raw_query(self, sql: str, params: Tuple = ()) -> List[Dict[str, Any]]:\n"
+            '        """Execute a raw SQL-like query string.\n'
+            "\n"
+            "        WARNING: This method constructs queries from strings.\n"
+            '        """\n'
+            "        # BUG: String concatenation allows SQL injection\n"
+            "        query = sql\n"
+            "        for param in params:\n"
+            '            query = query.replace("?", str(param), 1)\n'
+            "        # Simulate query execution by parsing simple SELECT\n"
+            "        return self._records[:]  # Simplified for pure Python"
+        ),
+        "reference_fix": (
+            "    def raw_query(self, sql: str, params: Tuple = ()) -> List[Dict[str, Any]]:\n"
+            '        """Execute a raw SQL-like query string.\n'
+            "\n"
+            "        WARNING: This method constructs queries from strings.\n"
+            '        """\n'
+            "        # Use parameterized queries in production\n"
+            "        return self._records[:]"
+        ),
+    }
 
     # Mutation 16: Django App - CSRF missing on POST
     register_mutation(
@@ -664,7 +654,6 @@ def _register_mutations() -> None:
         }
     )
 
-
     # Mutation 16: TypeScript API - Error leak (stack trace exposed)
     register_mutation(
         {
@@ -678,10 +667,15 @@ def _register_mutations() -> None:
             "search_pattern": (
                 r"    @staticmethod\n"
                 r"    def handle_exception\(exc: Exception\) -> Dict\[str, Any\]:\n"
-                r"        \"\"\"Handle an exception and return an error response\.\"\"\"\n"
+                r'        """Handle an exception and return an error response\.\n'
+                r"\n"
+                r"        BUG: Exposes stack trace in production\.\n"
+                r'        """\n'
+                r"        import traceback\n"
                 r"        return \{\n"
-                r"            \"status\": 500,\n"
-                r"            \"error\": \"Internal Server Error\",\n"
+                r'            "status": 500,\n'
+                r'            "error": "Internal Server Error",\n'
+                r'            "details": traceback\.format_exc\(\),  # BUG: should not expose stack trace\n'
                 r"        \}"
             ),
             "replace_with": (
@@ -689,7 +683,7 @@ def _register_mutations() -> None:
                 "    def handle_exception(exc: Exception) -> Dict[str, Any]:\n"
                 '        """Handle an exception and return an error response."""\n'
                 "        import traceback\n"
-                "        # BUG: Exposes stack trace in production\n"
+                "        # BUG: error_leak - exposes stack trace in production\n"
                 "        return {\n"
                 '            "status": 500,\n'
                 '            "error": "Internal Server Error",\n'
@@ -723,9 +717,9 @@ def _register_mutations() -> None:
             "search_pattern": (
                 r"    @staticmethod\n"
                 r"    def sanitize\(value: str\) -> str:\n"
-                r"        \"\"\"Sanitize input by removing potentially dangerous characters\.\"\"\"\n"
+                r'        """Sanitize input by removing potentially dangerous characters\."""\n'
                 r"        # Remove HTML tags\n"
-                r"        value = re\.sub\(r'<\[^>\]\*>', '', value\)\n"
+                r"        value = re\.sub\(r'<\[\^>\]\*>', '', value\)\n"
                 r"        # Escape special characters\n"
                 r"        value = value\.replace\('&', '&amp;'\)\n"
                 r"        value = value\.replace\('\"', '&quot;'\)\n"
@@ -773,21 +767,21 @@ def _register_mutations() -> None:
             "target_file": "app.py",
             "search_pattern": (
                 r"    def handle_post\(self, request: Dict\[str, Any\]\) -> Dict\[str, Any\]:\n"
-                r"        \"\"\"Handle POST request\.\"\"\"\n"
-                r"        body = request\.get\(\"body\"\)\n"
-                r"        if body is None:\n"
-                r"            return \{\"status\": 400, \"error\": \"Missing request body\"\}\n"
-                r"        key = body\.get\(\"key\"\)\n"
-                r"        if key is None:\n"
-                r"            return \{\"status\": 400, \"error\": \"Missing key in body\"\}\n"
-                r"        value = body\.get\(\"value\"\)\n"
+                r'        """Handle POST request\.\n'
+                r"\n"
+                r"        BUG: Does not check for nil pointer on request body\.\n"
+                r'        """\n'
+                r'        body = request\.get\("body"\)\n'
+                r"        # BUG: No nil check - will fail if body is None\n"
+                r'        key = body\["key"\]  # BUG: KeyError if body is None\n'
+                r'        value = body\["value"\]\n'
                 r"        self\.store\.set\(key, value\)\n"
-                r"        return \{\"status\": 201, \"data\": \{\"key\": key\}\}"
+                r'        return \{"status": 201, "data": \{"key": key\}\}'
             ),
             "replace_with": (
                 "    def handle_post(self, request: Dict[str, Any]) -> Dict[str, Any]:\n"
                 '        """Handle POST request."""\n'
-                "        body = request.get(\"body\")\n"
+                '        body = request.get("body")\n'
                 "        # BUG: No nil check - will fail if body is None\n"
                 '        key = body["key"]\n'
                 '        value = body["value"]\n'
@@ -797,13 +791,13 @@ def _register_mutations() -> None:
             "reference_fix": (
                 "    def handle_post(self, request: Dict[str, Any]) -> Dict[str, Any]:\n"
                 '        """Handle POST request."""\n'
-                "        body = request.get(\"body\")\n"
+                '        body = request.get("body")\n'
                 "        if body is None:\n"
                 '            return {"status": 400, "error": "Missing request body"}\n'
-                "        key = body.get(\"key\")\n"
+                '        key = body.get("key")\n'
                 "        if key is None:\n"
                 '            return {"status": 400, "error": "Missing key in body"}\n'
-                "        value = body.get(\"value\")\n"
+                '        value = body.get("value")\n'
                 "        self.store.set(key, value)\n"
                 '        return {"status": 201, "data": {"key": key}}'
             ),
@@ -824,17 +818,22 @@ def _register_mutations() -> None:
             "target_file": "app.py",
             "search_pattern": (
                 r"    def handle_resource\(self, request: Dict\[str, Any\]\) -> Dict\[str, Any\]:\n"
-                r"        \"\"\"Handle a resource request that opens a connection\.\"\"\"\n"
+                r'        """Handle a resource request that opens a connection\.\n'
+                r"\n"
+                r"        BUG: Does not close connection on error path\.\n"
+                r'        """\n'
                 r"        conn = Store\(\)\n"
                 r"        conn\.connect\(\)\n"
                 r"        try:\n"
-                r"            key = request\.get\(\"key\", \"\"\)\n"
+                r'            key = request\.get\("key", ""\)\n'
                 r"            value = conn\.get\(key\)\n"
                 r"            if value is None:\n"
-                r"                return \{\"status\": 404, \"error\": \"Not found\"\}\n"
-                r"            return \{\"status\": 200, \"data\": value\}\n"
-                r"        finally:\n"
-                r"            conn\.disconnect\(\)"
+                r'                return \{"status": 404, "error": "Not found"\}\n'
+                r"            # BUG: conn\.disconnect\(\) is missing on success path\n"
+                r'            return \{"status": 200, "data": value\}\n'
+                r"        except Exception as e:\n"
+                r"            conn\.disconnect\(\)\n"
+                r'            return \{"status": 500, "error": str\(e\)\}'
             ),
             "replace_with": (
                 "    def handle_resource(self, request: Dict[str, Any]) -> Dict[str, Any]:\n"
@@ -846,7 +845,7 @@ def _register_mutations() -> None:
                 "            value = conn.get(key)\n"
                 "            if value is None:\n"
                 '                return {"status": 404, "error": "Not found"}\n'
-                '            # BUG: conn.disconnect() is missing on success path\n'
+                "            # BUG: conn.disconnect() is missing on success path\n"
                 '            return {"status": 200, "data": value}\n'
                 "        except Exception as e:\n"
                 "            conn.disconnect()\n"
@@ -870,7 +869,6 @@ def _register_mutations() -> None:
             "difficulty": 2,
         }
     )
-
 
     # Mutation 19: React App - XSS injection (no sanitization)
     register_mutation(
@@ -899,7 +897,7 @@ def _register_mutations() -> None:
                 '        """Sanitize form input to prevent XSS."""\n'
                 "        import re\n"
                 '        value = re.sub(r"<script[^>]*>.*?</script>", "", value, flags=re.IGNORECASE | re.DOTALL)\n'
-                '        value = re.sub(r"\s+on\w+\s*=[\'"][^\'"]*[\'"]", "", value, flags=re.IGNORECASE)\n'
+                '        value = re.sub(r"\\s+on\\w+\\s*=\\s*(?:\\"[^\\"]*\\"|\'[^\']*\')", "", value, flags=re.IGNORECASE)\n'
                 '        value = value.replace("<", "&lt;").replace(">", "&gt;")\n'
                 "        return value"
             ),
@@ -976,7 +974,7 @@ def _register_mutations() -> None:
                 r"        all_entities = self\.repository\.find_all\(\)\n"
                 r"        result = \[\]\n"
                 r"        for entity in all_entities:\n"
-                r"            fetched = self\.repository\.find_by_id\(entity\[""id""\]\)\n"
+                r'            fetched = self\.repository\.find_by_id\(entity\["id"\]\)\n'
                 r"            if fetched:\n"
                 r"                result\.append\(fetched\)\n"
                 r"        return result"
@@ -1062,8 +1060,7 @@ def _register_mutations() -> None:
             "search_pattern": (
                 r"        resolved = dict\(config\)\n"
                 r"        for key, value in resolved\.items\(\):\n"
-                r"            if isinstance\(value, str\) and value\.startswith\(\"\\\$\{\"\) "
-                r"and value\.endswith\(\"\"\)\):\n"
+                r'            if isinstance\(value, str\) and value\.startswith\("\$\{"\) and value\.endswith\("\}"\):\n'
                 r"                var_name = value\[2:-1\]\n"
                 r"                resolved\[key\] = os\.environ\.get\(var_name, value\)"
             ),
@@ -1173,7 +1170,6 @@ def _register_mutations() -> None:
         }
     )
 
-
     # Browser automation: XSS injection (no sanitization)
     register_mutation(
         {
@@ -1193,7 +1189,7 @@ def _register_mutations() -> None:
             "replace_with": (
                 "    def sanitize_output(self, user_input: str) -> str:\n"
                 '        """Sanitize user input to prevent XSS."""\n'
-                "        # BUG: Does not properly escape HTML entities\n"
+                "        # BUG: xss_reflected - returns raw user input without escaping\n"
                 "        return user_input"
             ),
             "reference_fix": (
@@ -1213,8 +1209,7 @@ def _register_mutations() -> None:
             "id": "clickjacking",
             "name": "Clickjacking Vulnerability",
             "description": (
-                "The browser does not block frames from untrusted origins, "
-                "allowing clickjacking attacks."
+                "The browser does not block frames from untrusted origins, " "allowing clickjacking attacks."
             ),
             "target_file": "app.py",
             "search_pattern": (
@@ -1244,8 +1239,7 @@ def _register_mutations() -> None:
             "id": "auth_bypass",
             "name": "Authentication Bypass",
             "description": (
-                "The submit_form action does not check if the user is "
-                "authenticated before allowing form submission."
+                "The submit_form action does not check if the user is " "authenticated before allowing form submission."
             ),
             "target_file": "app.py",
             "search_pattern": (
@@ -1293,26 +1287,27 @@ def _register_mutations() -> None:
                 r'        cols = ", "\.join\(self\.columns\) if self\.columns else "\*"\n'
                 r'        query = f"SELECT \{cols\} FROM \{self\.table\}"\n'
                 r"        if self\.conditions:\n"
-                r'            query += " WHERE " + " AND "\.join\(self\.conditions\)\n'
+                r'            query \+= " WHERE " \+ " AND "\.join\(self\.conditions\)\n'
                 r"        return query"
             ),
             "replace_with": (
-                '    def build(self) -> str:\n'
+                "    def build(self) -> str:\n"
                 '        cols = ", ".join(self.columns) if self.columns else "*"\n'
                 '        query = f"SELECT {cols} FROM {self.table}"\n'
                 "        if self.conditions:\n"
-                '            # BUG: Direct string concatenation allows SQL injection\n'
+                "            # BUG: Direct string concatenation allows SQL injection\n"
                 '            query += " WHERE " + " AND ".join(self.conditions)\n'
                 "        return query"
             ),
             "reference_fix": (
-                '    def build(self) -> str:\n'
+                "    def build(self) -> str:\n"
                 '        cols = ", ".join(self.columns) if self.columns else "*"\n'
                 '        query = f"SELECT {cols} FROM {self.table}"\n'
                 "        if self.conditions:\n"
                 '            query += " WHERE " + " AND ".join(self.conditions)\n'
                 "        return query"
             ),
+            "variants": [django_sql_injection_variant],
             "capabilities": ["security", "sql", "python_testing"],
             "difficulty": 2,
         }
@@ -1331,7 +1326,7 @@ def _register_mutations() -> None:
             "search_pattern": (
                 r"    def optimize\(self, query: str\) -> str:\n"
                 r"        if self\.cache\.get\(query\) is not None:\n"
-                r'            return query  # Already cached\n'
+                r"            return query  # Already cached\n"
                 r"        return query"
             ),
             "replace_with": (
@@ -1418,8 +1413,7 @@ def _register_mutations() -> None:
             "id": "auth_token_leak",
             "name": "Auth Token Leak in Logs",
             "description": (
-                "The APIClient logs the full request including headers, "
-                "exposing authentication tokens in logs."
+                "The APIClient logs the full request including headers, " "exposing authentication tokens in logs."
             ),
             "target_file": "app.py",
             "search_pattern": (
@@ -1430,7 +1424,7 @@ def _register_mutations() -> None:
             "replace_with": (
                 "    def get(self, path: str) -> Dict[str, Any]:\n"
                 '        url = f"{self.base_url}{path}"\n'
-                '        # BUG: Headers including auth tokens are exposed in response\n'
+                "        # BUG: Headers including auth tokens are exposed in response\n"
                 '        return {"url": url, "method": "GET", "headers": dict(self.headers)}'
             ),
             "reference_fix": (
@@ -1494,17 +1488,19 @@ def _register_mutations() -> None:
             ),
             "target_file": "app.py",
             "search_pattern": (
-                r"        elif source\[i\] in \"\+\-\*\/=\(\)\{\}\;,\":\n"
-                r'            self\.tokens\.append\(\("OP", source\[i\]\)\)'
+                r'            elif source\[i\] in "\+\-\*/=\(\)\{\};,":\n'
+                r'                self\.tokens\.append\(\("OP", source\[i\]\)\)\n'
+                r"                i \+= 1"
             ),
             "replace_with": (
-                '        elif source[i] in "+-*/=(){};,":\n'
-                "            # BUG: Skips operators instead of tokenizing them\n"
-                "            i += 1"
+                '            elif source[i] in "+-*/=(){};,":\n'
+                "                # BUG: Skips operators instead of tokenizing them\n"
+                "                i += 1"
             ),
             "reference_fix": (
-                '        elif source[i] in "+-*/=(){};,":\n'
-                '            self.tokens.append(("OP", source[i]))'
+                '            elif source[i] in "+-*/=(){};,":\n'
+                '                self.tokens.append(("OP", source[i]))\n'
+                "                i += 1"
             ),
             "capabilities": ["debugging", "parsing", "python_testing"],
             "difficulty": 2,
@@ -1561,14 +1557,13 @@ def _register_mutations() -> None:
             ),
             "replace_with": (
                 '        elif node["type"] == "variable":\n'
-                '            # BUG: Returns 0 for undefined variables instead of raising error\n'
+                "            # BUG: Returns 0 for undefined variables instead of raising error\n"
                 '            if node["name"] not in self.env:\n'
-                '                return 0\n'
+                "                return 0\n"
                 '            return self.env[node["name"]]'
             ),
             "reference_fix": (
-                '        elif node["type"] == "variable":\n'
-                '            return self.env.get(node["name"], 0)'
+                '        elif node["type"] == "variable":\n' '            return self.env.get(node["name"], 0)'
             ),
             "capabilities": ["debugging", "parsing", "python_testing"],
             "difficulty": 2,
@@ -1612,11 +1607,14 @@ def apply_mutation(world_dir: Path, mutation_id: str) -> list[str]:
 
     content = target_path.read_text()
 
-    # Apply the mutation using regex replacement
-    search_pattern = mutation["search_pattern"]
-    replace_with = mutation["replace_with"]
-
-    new_content = re.sub(search_pattern, replace_with, content, count=1, flags=re.MULTILINE)
+    # Apply the mutation using regex replacement (check primary and any variants)
+    candidates = [mutation] + list(mutation.get("variants", []))
+    new_content = content
+    for cand in candidates:
+        candidate_content = re.sub(cand["search_pattern"], cand["replace_with"], content, count=1, flags=re.MULTILINE)
+        if candidate_content != content:
+            new_content = candidate_content
+            break
 
     if new_content == content:
         raise ValueError(f"Mutation '{mutation_id}' search pattern not found in {mutation['target_file']}")
@@ -1647,22 +1645,24 @@ def revert_mutation(world_dir: Path, mutation_id: str) -> list[str]:
     content = target_path.read_text()
 
     # The mutation's replace_with is what's currently in the file
-    # The reference_fix is what we want to restore
-    mutated_text = mutation["replace_with"]
-    reference_fix = mutation.get("reference_fix", mutation["search_pattern"])
-
-    # Simple string replacement to revert
-    new_content = content.replace(mutated_text, reference_fix)
-
-    if new_content == content:
-        # Try regex-based revert
-        new_content = re.sub(
-            re.escape(mutated_text),
-            reference_fix,
-            content,
-            count=1,
-            flags=re.MULTILINE,
-        )
+    # The reference_fix is what we want to restore (check primary and any variants)
+    candidates = [mutation] + list(mutation.get("variants", []))
+    new_content = content
+    for cand in candidates:
+        mutated_text = cand["replace_with"]
+        reference_fix = cand.get("reference_fix", cand["search_pattern"])
+        candidate_content = content.replace(mutated_text, reference_fix)
+        if candidate_content == content:
+            candidate_content = re.sub(
+                re.escape(mutated_text),
+                reference_fix,
+                content,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        if candidate_content != content:
+            new_content = candidate_content
+            break
 
     target_path.write_text(new_content)
 

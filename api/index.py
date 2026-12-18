@@ -4,17 +4,15 @@ This is a lightweight FastAPI app that runs on Vercel's serverless Python runtim
 It imports forge modules lazily to avoid cold-start failures.
 """
 
-import json
 import os
 import tempfile
 import uuid
-from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 # Vercel environment setup
@@ -39,7 +37,7 @@ app.add_middleware(
 
 class WorldGenerateRequest(BaseModel):
     template_name: str = "task_manager_api"
-    mutation_id: Optional[str] = None
+    mutation_id: str | None = None
 
 
 class TaskGenerateRequest(BaseModel):
@@ -101,12 +99,15 @@ async def list_templates_endpoint():
 
 
 @app.get("/api/v1/mutations")
-async def list_mutations_endpoint():
-    """List all available bug mutations."""
+async def list_mutations_endpoint(template_name: str | None = None):
+    """List available bug mutations (optionally filtered by template)."""
     try:
-        from forge.world_factory.seeder import list_mutations, get_mutation
+        from forge.world_factory.seeder import get_mutation, list_mutations
 
         mutation_ids = list_mutations()
+        if template_name and template_name in TEMPLATE_MUTATIONS:
+            allowed = set(TEMPLATE_MUTATIONS[template_name])
+            mutation_ids = [m for m in mutation_ids if m in allowed]
         mutations = []
         for mid in mutation_ids:
             m = get_mutation(mid)
@@ -125,14 +126,14 @@ async def list_mutations_endpoint():
 
 # Mapping of templates to their compatible mutations for auto-selection
 TEMPLATE_MUTATIONS = {
-    "task_manager_api": ["pagination_boundary", "search_injection", "null_filter"],
+    "task_manager_api": ["pagination_boundary", "empty_search", "duplicate_records"],
     "data_pipeline": ["null_handling", "date_parsing", "duplicate_detection"],
     "flask_app": ["session_timeout", "password_hash", "csrf_token"],
     "express_api": ["cors_bypass", "rate_limit_off", "input_injection"],
     "django_app": ["sql_injection", "csrf_missing", "open_redirect"],
     "typescript_api": ["error_leak", "input_validation"],
     "go_service": ["nil_pointer", "resource_leak"],
-    "react_app": ["state_race", "memory_leak", "xss_injection"],
+    "react_app": ["xss_injection"],
     "spring_service": ["transaction_leak", "n_plus_one", "validation_bypass"],
     "config_manager": ["env_override", "secret_exposure", "merge_conflict"],
     "browser_automation": ["xss_reflected", "clickjacking", "auth_bypass"],
@@ -140,6 +141,10 @@ TEMPLATE_MUTATIONS = {
     "api_integration": ["rate_limit_bypass", "auth_token_leak", "schema_mismatch"],
     "dsl": ["syntax_error", "type_coercion", "undefined_reference"],
 }
+
+
+# In-memory cache of recently generated worlds (per warm serverless instance)
+_generated_worlds: dict[str, Any] = {}
 
 
 @app.post("/api/v1/worlds/generate")
@@ -184,6 +189,7 @@ async def generate_world(req: WorldGenerateRequest):
             mutation_id=mutation_id,
             seed=int(uuid.uuid4().node) % 10000,
         )
+        _generated_worlds[spec.world_id] = spec
 
         return {
             "world_id": spec.world_id,
@@ -209,17 +215,35 @@ async def generate_task(req: TaskGenerateRequest):
     }
     """
     try:
+        from forge.core.schemas import WorldSpec
         from forge.task_factory.generator import TaskGenerator
 
+        world_spec = _generated_worlds.get(req.world_id)
+        if world_spec is None:
+            # Reconstruct WorldSpec from canonical world_id: world-{seed}-{template}-{mutation}
+            parts = req.world_id.split("-", 3)
+            if len(parts) == 4 and parts[0] == "world":
+                seed_val = int(parts[1]) if parts[1].isdigit() else 0
+                world_spec = WorldSpec(
+                    world_id=req.world_id,
+                    world_type="python_repo",
+                    template_name=parts[2],
+                    template_version="1.0.0",
+                    mutation_id=parts[3],
+                    seed=seed_val,
+                )
+            else:
+                raise HTTPException(status_code=404, detail=f"World not found: {req.world_id}")
+
         task_gen = TaskGenerator()
-        task_spec = task_gen.generate_from_world_id(req.world_id)
+        task_spec = task_gen.generate_from_world(world_spec)
 
         return {
             "task_id": task_spec.task_id,
             "world_id": task_spec.world_id,
             "description": task_spec.description,
             "difficulty": task_spec.difficulty_level,
-            "category": task_spec.category.value if hasattr(task_spec.category, 'value') else str(task_spec.category),
+            "category": task_spec.category.value if hasattr(task_spec.category, "value") else str(task_spec.category),
         }
     except HTTPException:
         raise
@@ -250,7 +274,7 @@ async def benchmark_info():
         "templates": 14,
         "mutations": 37,
         "agents": 6,
-        "tests": 645,
+        "tests": 657,
         "description": "ForgeLab benchmark suite with 14 templates and 37 mutations.",
     }
 

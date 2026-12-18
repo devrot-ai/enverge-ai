@@ -13,6 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from forge.sandbox.manager import SandboxError
+from forge.sandbox.runtime import run_in_sandbox
+
 # ---------------------------------------------------------------------------
 # Tool Schema
 # ---------------------------------------------------------------------------
@@ -210,6 +213,7 @@ class ToolExecutor:
             for file_path in search_dir.rglob(file_type):
                 if file_path.is_file():
                     try:
+                        file_path = validate_path(self.workspace, file_path.relative_to(self.workspace).as_posix())
                         content = file_path.read_text(encoding="utf-8")
                         for i, line in enumerate(content.splitlines(), 1):
                             if re.search(pattern, line):
@@ -257,8 +261,6 @@ class ToolExecutor:
         Returns:
             Test output.
         """
-        import subprocess
-
         test_path = args.get("test_path", "tests/test_public.py")
         test_full_path = validate_path(self.workspace, test_path)
 
@@ -266,19 +268,18 @@ class ToolExecutor:
             return f"Error: Test file not found: {test_path}"
 
         try:
-            result = subprocess.run(
-                ["python", "-m", "pytest", str(test_full_path), "-v", "--tb=short"],
-                cwd=str(self.workspace),
-                capture_output=True,
-                text=True,
+            relative_test_path = test_full_path.relative_to(self.workspace.resolve()).as_posix()
+            result = run_in_sandbox(
+                self.workspace,
+                ["python", "-m", "pytest", relative_test_path, "-v", "--tb=short"],
                 timeout=60,
             )
             output = result.stdout
             if result.stderr:
                 output += result.stderr
             return sanitize_file_content(output)
-        except subprocess.TimeoutExpired:
-            return "Error: Test execution timed out (60s limit)"
+        except SandboxError as e:
+            return f"Error running tests in sandbox: {e}"
         except Exception as e:
             return f"Error running tests: {e}"
 

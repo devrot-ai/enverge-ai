@@ -127,14 +127,14 @@ class MockAgent(BaseAgent):
         """Simulate reading a file."""
         filepath = workspace / filename
         if filepath.exists():
-            content = filepath.read_text()
+            content = filepath.read_text(encoding="utf-8", errors="replace")
             return TrajectoryStep(
                 step_index=step_index,
                 observation=f"Reading {filename}",
                 action="read_file",
                 tool_name="read_file",
-                tool_arguments={"path": filename},
-                tool_result=content[:500] + ("..." if len(content) > 500 else ""),
+                tool_arguments={"path": filename, "file_path": filename},
+                tool_result=content if len(content) <= 50000 else content[:50000] + "...",
             )
         return TrajectoryStep(
             step_index=step_index,
@@ -165,12 +165,14 @@ class MockAgent(BaseAgent):
             # Apply the reference fix
             try:
                 revert_mutation(workspace, mutation_id)
+                app_path = workspace / "app.py"
+                modified_content = app_path.read_text(encoding="utf-8", errors="replace") if app_path.exists() else ""
                 return TrajectoryStep(
                     step_index=step_index,
                     observation="Applying fix to app.py",
                     action="write_file",
                     tool_name="write_file",
-                    tool_arguments={"path": "app.py"},
+                    tool_arguments={"path": "app.py", "file_path": "app.py", "content": modified_content},
                     tool_result="Fix applied successfully",
                 )
             except Exception as e:

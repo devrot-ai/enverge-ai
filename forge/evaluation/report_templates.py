@@ -5,7 +5,7 @@ Uses existing evaluation data as input and outputs Markdown.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 class ReportTemplate:
@@ -15,7 +15,7 @@ class ReportTemplate:
     TEMPLATES = ["research_paper", "executive_summary", "technical_deep_dive"]
 
     @classmethod
-    def generate(cls, template_name: str, data: Dict[str, Any]) -> str:
+    def generate(cls, template_name: str, data: dict[str, Any]) -> str:
         """Generate a report using the specified template.
 
         Args:
@@ -33,10 +33,7 @@ class ReportTemplate:
             ValueError: If template_name is not recognized.
         """
         if template_name not in cls.TEMPLATES:
-            raise ValueError(
-                f"Unknown template: {template_name}. "
-                f"Available: {', '.join(cls.TEMPLATES)}"
-            )
+            raise ValueError(f"Unknown template: {template_name}. " f"Available: {', '.join(cls.TEMPLATES)}")
 
         if template_name == "research_paper":
             return cls._research_paper(data)
@@ -46,7 +43,7 @@ class ReportTemplate:
             return cls._technical_deep_dive(data)
 
     @staticmethod
-    def _research_paper(data: Dict[str, Any]) -> str:
+    def _research_paper(data: dict[str, Any]) -> str:
         """Generate a research paper-style report with methodology and results."""
         results = data.get("run_results", [])
         title = data.get("title", "ForgeLab Experiment Report")
@@ -57,7 +54,7 @@ class ReportTemplate:
         pass_rate = passed / total if total > 0 else 0.0
 
         # Group by template
-        by_template: Dict[str, Dict[str, int]] = {}
+        by_template: dict[str, dict[str, int]] = {}
         for r in results:
             tmpl = r.get("template", "unknown")
             if tmpl not in by_template:
@@ -96,9 +93,7 @@ class ReportTemplate:
 
         for tmpl, stats in sorted(by_template.items()):
             rate = stats["passed"] / stats["total"] if stats["total"] > 0 else 0.0
-            lines.append(
-                f"| {tmpl} | {stats['passed']} | {stats['total']} | {rate:.1%} |"
-            )
+            lines.append(f"| {tmpl} | {stats['passed']} | {stats['total']} | {rate:.1%} |")
 
         lines.append("")
         lines.append("## Conclusion")
@@ -106,9 +101,7 @@ class ReportTemplate:
         if pass_rate > 0.7:
             lines.append(f"The {agent_type} agent demonstrated strong performance.")
         elif pass_rate > 0.4:
-            lines.append(
-                f"The {agent_type} agent showed moderate performance with room for improvement."
-            )
+            lines.append(f"The {agent_type} agent showed moderate performance with room for improvement.")
         else:
             lines.append(
                 f"The {agent_type} agent struggled with the task set, "
@@ -118,7 +111,7 @@ class ReportTemplate:
         return "\n".join(lines)
 
     @staticmethod
-    def _executive_summary(data: Dict[str, Any]) -> str:
+    def _executive_summary(data: dict[str, Any]) -> str:
         """Generate a high-level executive summary."""
         results = data.get("run_results", [])
         title = data.get("title", "ForgeLab Executive Summary")
@@ -150,8 +143,7 @@ class ReportTemplate:
 
         if pass_rate > 0.7:
             lines.append(
-                "- The agent is performing well. Consider expanding the task set "
-                "to more difficult challenges."
+                "- The agent is performing well. Consider expanding the task set " "to more difficult challenges."
             )
         elif pass_rate > 0.4:
             lines.append(
@@ -168,7 +160,7 @@ class ReportTemplate:
         return "\n".join(lines)
 
     @staticmethod
-    def _technical_deep_dive(data: Dict[str, Any]) -> str:
+    def _technical_deep_dive(data: dict[str, Any]) -> str:
         """Generate a detailed technical report with full trajectory analysis."""
         results = data.get("run_results", [])
         title = data.get("title", "ForgeLab Technical Deep Dive")
@@ -189,7 +181,7 @@ class ReportTemplate:
         pass_rate = passed / total if total > 0 else 0.0
 
         # Failure category breakdown
-        failure_cats: Dict[str, int] = {}
+        failure_cats: dict[str, int] = {}
         for r in results:
             if not r.get("passed"):
                 cat = r.get("failure_category", "unknown")

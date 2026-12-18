@@ -1,9 +1,6 @@
 """Tests for v0.9 features: snapshot, mutation coverage, difficulty calibration,
 behavior analysis, and report templates."""
 
-import json
-import os
-import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,11 +12,10 @@ from forge.evaluation.behavior_analysis import (
     FailureMode,
     ToolPattern,
 )
-from forge.evaluation.difficulty_calibration import CalibrationResult, DifficultyCalibrator
-from forge.evaluation.mutation_coverage import MutationCoverageAnalyzer, MutationCoverageReport
+from forge.evaluation.difficulty_calibration import DifficultyCalibrator
+from forge.evaluation.mutation_coverage import MutationCoverageAnalyzer
 from forge.evaluation.report_templates import ReportTemplate
 from forge.runner.snapshot import WorkspaceSnapshot, WorkspaceSnapshotter
-
 
 # ---------------------------------------------------------------------------
 # Workspace Snapshot
@@ -223,10 +219,7 @@ class TestDifficultyCalibration:
     def test_calibrate_overestimated(self):
         """High pass rate should suggest easier difficulty."""
         calibrator = DifficultyCalibrator()
-        results = [
-            {"task_id": "task-1", "assigned_difficulty": 4, "passed": True}
-            for _ in range(10)
-        ]
+        results = [{"task_id": "task-1", "assigned_difficulty": 4, "passed": True} for _ in range(10)]
         calibrations = calibrator.calibrate(results)
         cr = calibrations["task-1"]
         assert cr.suggested_difficulty < cr.assigned_difficulty
@@ -235,10 +228,7 @@ class TestDifficultyCalibration:
     def test_calibrate_underestimated(self):
         """Low pass rate should suggest harder difficulty."""
         calibrator = DifficultyCalibrator()
-        results = [
-            {"task_id": "task-1", "assigned_difficulty": 2, "passed": False}
-            for _ in range(10)
-        ]
+        results = [{"task_id": "task-1", "assigned_difficulty": 2, "passed": False} for _ in range(10)]
         calibrations = calibrator.calibrate(results)
         cr = calibrations["task-1"]
         assert cr.suggested_difficulty > cr.assigned_difficulty
@@ -260,10 +250,7 @@ class TestDifficultyCalibration:
     def test_cap_at_min(self):
         """Difficulty should not go below 1."""
         calibrator = DifficultyCalibrator()
-        results = [
-            {"task_id": "task-1", "assigned_difficulty": 1, "passed": True}
-            for _ in range(10)
-        ]
+        results = [{"task_id": "task-1", "assigned_difficulty": 1, "passed": True} for _ in range(10)]
         calibrations = calibrator.calibrate(results)
         cr = calibrations["task-1"]
         assert cr.suggested_difficulty >= 1
@@ -271,10 +258,7 @@ class TestDifficultyCalibration:
     def test_cap_at_max(self):
         """Difficulty should not go above 5."""
         calibrator = DifficultyCalibrator()
-        results = [
-            {"task_id": "task-1", "assigned_difficulty": 5, "passed": False}
-            for _ in range(10)
-        ]
+        results = [{"task_id": "task-1", "assigned_difficulty": 5, "passed": False} for _ in range(10)]
         calibrations = calibrator.calibrate(results)
         cr = calibrations["task-1"]
         assert cr.suggested_difficulty <= 5
@@ -282,10 +266,7 @@ class TestDifficultyCalibration:
     def test_suggest_adjustments(self):
         """Only tasks needing adjustment should be returned."""
         calibrator = DifficultyCalibrator()
-        results = [
-            {"task_id": "task-1", "assigned_difficulty": 4, "passed": True}
-            for _ in range(10)
-        ] + [
+        results = [{"task_id": "task-1", "assigned_difficulty": 4, "passed": True} for _ in range(10)] + [
             {"task_id": "task-2", "assigned_difficulty": 3, "passed": True},
             {"task_id": "task-2", "assigned_difficulty": 3, "passed": False},
         ]
@@ -456,7 +437,13 @@ class TestReportTemplates:
         data = {
             "run_results": [
                 {"task_id": "t1", "template": "task_manager_api", "passed": True, "duration_seconds": 10},
-                {"task_id": "t2", "template": "data_pipeline", "passed": False, "duration_seconds": 5, "failure_category": "agent_failure"},
+                {
+                    "task_id": "t2",
+                    "template": "data_pipeline",
+                    "passed": False,
+                    "duration_seconds": 5,
+                    "failure_category": "agent_failure",
+                },
             ],
             "agent_type": "mock",
         }
@@ -481,8 +468,21 @@ class TestReportTemplates:
         """Generate technical deep dive report."""
         data = {
             "run_results": [
-                {"task_id": "t1", "template": "task_manager_api", "passed": True, "duration_seconds": 10, "trajectory": []},
-                {"task_id": "t2", "template": "data_pipeline", "passed": False, "duration_seconds": 5, "failure_category": "agent_failure", "trajectory": []},
+                {
+                    "task_id": "t1",
+                    "template": "task_manager_api",
+                    "passed": True,
+                    "duration_seconds": 10,
+                    "trajectory": [],
+                },
+                {
+                    "task_id": "t2",
+                    "template": "data_pipeline",
+                    "passed": False,
+                    "duration_seconds": 5,
+                    "failure_category": "agent_failure",
+                    "trajectory": [],
+                },
             ],
             "agent_type": "mock",
         }
@@ -517,8 +517,13 @@ class TestReportTemplates:
         """Report generation should work with CLI-style data."""
         data = {
             "run_results": [
-                {"task_id": "task-1", "template": "task_manager_api", "passed": True,
-                 "duration_seconds": 10.5, "trajectory": []},
+                {
+                    "task_id": "task-1",
+                    "template": "task_manager_api",
+                    "passed": True,
+                    "duration_seconds": 10.5,
+                    "trajectory": [],
+                },
             ],
             "agent_type": "mock",
             "title": "Test Report",

@@ -10,9 +10,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from forge.core.schemas import TaskCategory, TaskSpec
+from forge.core.schemas import TaskSpec
 from forge.curriculum.capability_tracker import CapabilityTracker
-from forge.curriculum.selector import CurriculumSelector
 
 logger = logging.getLogger(__name__)
 

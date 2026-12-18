@@ -10,10 +10,9 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from forge.core.schemas import TaskSpec, TaskCategory, WorldSpec
+from forge.core.schemas import TaskCategory, TaskSpec, WorldSpec
 from forge.world_factory.seeder import MutationPattern
 
 logger = logging.getLogger(__name__)
@@ -73,9 +72,7 @@ class CompositeManager:
             CompositeMutation with validation results.
         """
         if len(mutation_names) < 2:
-            logger.warning(
-                f"Composite mutation requires at least 2 mutations, got {len(mutation_names)}"
-            )
+            logger.warning(f"Composite mutation requires at least 2 mutations, got {len(mutation_names)}")
 
         # Look up mutation patterns
         mutations: list[MutationPattern] = []
@@ -119,9 +116,7 @@ class CompositeManager:
                     continue
                 # Check if search patterns might overlap
                 if self._patterns_overlap(m1.search_pattern, m2.search_pattern):
-                    conflicts.append(
-                        f"Mutations '{m1.name}' and '{m2.name}' may target overlapping code"
-                    )
+                    conflicts.append(f"Mutations '{m1.name}' and '{m2.name}' may target overlapping code")
 
         if conflicts:
             composite.conflict_detected = True
@@ -197,10 +192,9 @@ class CompositeManager:
                         for k, m3 in enumerate(template_mutations):
                             if k <= j:
                                 continue
-                            if (
-                                not self._patterns_overlap(m1.search_pattern, m3.search_pattern)
-                                and not self._patterns_overlap(m2.search_pattern, m3.search_pattern)
-                            ):
+                            if not self._patterns_overlap(
+                                m1.search_pattern, m3.search_pattern
+                            ) and not self._patterns_overlap(m2.search_pattern, m3.search_pattern):
                                 compatible_sets.append([m1.name, m2.name, m3.name])
 
         return compatible_sets
@@ -220,9 +214,7 @@ class CompositeManager:
             Modified content or None if conflict detected.
         """
         if composite.conflict_detected:
-            logger.warning(
-                f"Skipping composite mutation due to conflicts: {composite.conflict_details}"
-            )
+            logger.warning(f"Skipping composite mutation due to conflicts: {composite.conflict_details}")
             return None
 
         new_content = content
@@ -260,9 +252,8 @@ class CompositeManager:
             else:
                 bug_descriptions.append(f"Bug: {mutation.name}")
 
-        description = (
-            f"COMPOSITE TASK: Fix {len(composite.mutation_names)} bugs in the code.\n\n"
-            + "\n".join(f"- {desc}" for desc in bug_descriptions)
+        description = f"COMPOSITE TASK: Fix {len(composite.mutation_names)} bugs in the code.\n\n" + "\n".join(
+            f"- {desc}" for desc in bug_descriptions
         )
 
         # Use maximum difficulty of individual mutations
@@ -282,7 +273,7 @@ class CompositeManager:
             description=description,
             category=TaskCategory.BUG_REPAIR,
             difficulty_level=difficulty,
-            constraints=getattr(world_spec, 'constraints', []),
+            constraints=getattr(world_spec, "constraints", []),
             verification_method="test_execution",
             capabilities=capabilities,
             metadata={

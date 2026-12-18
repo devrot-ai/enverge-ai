@@ -4,7 +4,6 @@ This proves the API works correctly before deployment.
 Run: python -m pytest tests/test_vercel.py -v
 """
 
-import json
 import os
 import sys
 
@@ -16,6 +15,7 @@ if sys.platform == "win32":
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient
+
 from api.index import app
 
 client = TestClient(app)
@@ -61,10 +61,9 @@ def test_mutations():
 
 def test_generate_world():
     """Test POST /api/v1/worlds/generate with explicit template/mutation"""
-    resp = client.post("/api/v1/worlds/generate", json={
-        "template_name": "task_manager_api",
-        "mutation_id": "pagination_boundary"
-    })
+    resp = client.post(
+        "/api/v1/worlds/generate", json={"template_name": "task_manager_api", "mutation_id": "pagination_boundary"}
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert "world_id" in data
@@ -73,10 +72,7 @@ def test_generate_world():
 
 def test_generate_world_auto_mutation():
     """Test POST /api/v1/worlds/generate with auto-selected mutation"""
-    resp = client.post("/api/v1/worlds/generate", json={
-        "template_name": "flask_app",
-        "mutation_id": None
-    })
+    resp = client.post("/api/v1/worlds/generate", json={"template_name": "flask_app", "mutation_id": None})
     assert resp.status_code == 200
     data = resp.json()
     assert "world_id" in data
@@ -129,6 +125,31 @@ def test_cors_preflight():
     """Test that OPTIONS returns a valid response"""
     resp = client.options("/api/health", headers={"origin": "http://localhost"})
     assert resp.status_code in (200, 204, 405)
+
+
+def test_mutations_filtered_by_template():
+    """Test GET /api/v1/mutations?template_name=... filters to compatible mutations"""
+    resp = client.get("/api/v1/mutations", params={"template_name": "task_manager_api"})
+    assert resp.status_code == 200
+    data = resp.json()
+    ids = {m["mutation_id"] for m in data["mutations"]}
+    assert ids == {"pagination_boundary", "empty_search", "duplicate_records"}
+
+
+def test_generate_task():
+    """Test POST /api/v1/tasks/generate from a generated world"""
+    w_resp = client.post(
+        "/api/v1/worlds/generate", json={"template_name": "task_manager_api", "mutation_id": "pagination_boundary"}
+    )
+    assert w_resp.status_code == 200
+    world_id = w_resp.json()["world_id"]
+
+    t_resp = client.post("/api/v1/tasks/generate", json={"world_id": world_id})
+    assert t_resp.status_code == 200
+    data = t_resp.json()
+    assert data["world_id"] == world_id
+    assert "task_id" in data
+    assert data["description"]
 
 
 def main():

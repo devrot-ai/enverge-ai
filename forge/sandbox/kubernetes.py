@@ -13,12 +13,11 @@ Requires: pip install kubernetes
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -83,18 +82,11 @@ class K8SSandboxManager:
             self._available = True
 
             namespace = os.environ.get("KUBE_NAMESPACE", self.config.namespace)
-            logger.info(
-                "K8s sandbox manager connected to namespace %s", namespace
-            )
+            logger.info("K8s sandbox manager connected to namespace %s", namespace)
         except Exception as e:
-            logger.warning(
-                "Kubernetes not available: %s. "
-                "Falling back to Docker sandbox.", e
-            )
+            logger.warning("Kubernetes not available: %s. " "Falling back to Docker sandbox.", e)
 
-    def create_sandbox(
-        self, workspace_dir: str, task_id: str
-    ) -> K8SSandbox | None:
+    def create_sandbox(self, workspace_dir: str, task_id: str) -> K8SSandbox | None:
         """Create a sandbox pod on Kubernetes.
 
         Args:
@@ -105,9 +97,7 @@ class K8SSandboxManager:
             K8SSandbox object or None if unavailable.
         """
         if not self._available:
-            logger.warning(
-                "K8s not available. Using local sandbox for task %s.", task_id
-            )
+            logger.warning("K8s not available. Using local sandbox for task %s.", task_id)
             return None
 
         sandbox_id = f"sb-{uuid.uuid4().hex[:12]}"
@@ -123,16 +113,14 @@ class K8SSandboxManager:
         )
 
         try:
-            from kubernetes import client, utils
+            from kubernetes import client
 
             # Create pod spec
             pod_spec = client.V1PodSpec(
                 containers=[
                     client.V1Container(
                         name="sandbox",
-                        image=os.environ.get(
-                            "KUBE_IMAGE", self.config.image
-                        ),
+                        image=os.environ.get("KUBE_IMAGE", self.config.image),
                         command=["python", "-m", "pytest", "/workspace/tests/"],
                         volume_mounts=[
                             client.V1VolumeMount(
@@ -151,12 +139,8 @@ class K8SSandboxManager:
                             },
                         ),
                         env=[
-                            client.V1EnvVar(
-                                name="TASK_ID", value=task_id
-                            ),
-                            client.V1EnvVar(
-                                name="SANDBOX_ID", value=sandbox_id
-                            ),
+                            client.V1EnvVar(name="TASK_ID", value=task_id),
+                            client.V1EnvVar(name="SANDBOX_ID", value=sandbox_id),
                         ],
                     )
                 ],
@@ -218,9 +202,7 @@ class K8SSandboxManager:
 
         sandbox = self._sandboxes[sandbox_id]
         try:
-            pod = self._client.read_namespaced_pod(
-                sandbox.pod_name, sandbox.namespace
-            )
+            pod = self._client.read_namespaced_pod(sandbox.pod_name, sandbox.namespace)
             status = pod.status.phase
             sandbox.status = status.lower()
 
@@ -247,9 +229,7 @@ class K8SSandboxManager:
 
         sandbox = self._sandboxes[sandbox_id]
         try:
-            logs = self._client.read_namespaced_pod_log(
-                sandbox.pod_name, sandbox.namespace
-            )
+            logs = self._client.read_namespaced_pod_log(sandbox.pod_name, sandbox.namespace)
             sandbox.logs = logs
             return logs
 
@@ -271,9 +251,7 @@ class K8SSandboxManager:
 
         sandbox = self._sandboxes[sandbox_id]
         try:
-            self._client.delete_namespaced_pod(
-                sandbox.pod_name, sandbox.namespace
-            )
+            self._client.delete_namespaced_pod(sandbox.pod_name, sandbox.namespace)
             sandbox.status = "deleted"
             logger.info("Deleted K8s sandbox %s", sandbox_id)
             return True
@@ -290,9 +268,7 @@ class K8SSandboxManager:
         """
         return list(self._sandboxes.values())
 
-    def create_job(
-        self, task_id: str, agent_type: str, command: list[str]
-    ) -> str | None:
+    def create_job(self, task_id: str, agent_type: str, command: list[str]) -> str | None:
         """Create a Kubernetes Job for agent execution.
 
         Args:
@@ -318,17 +294,11 @@ class K8SSandboxManager:
                         containers=[
                             client.V1Container(
                                 name="agent",
-                                image=os.environ.get(
-                                    "KUBE_IMAGE", self.config.image
-                                ),
+                                image=os.environ.get("KUBE_IMAGE", self.config.image),
                                 command=command,
                                 env=[
-                                    client.V1EnvVar(
-                                        name="TASK_ID", value=task_id
-                                    ),
-                                    client.V1EnvVar(
-                                        name="AGENT_TYPE", value=agent_type
-                                    ),
+                                    client.V1EnvVar(name="TASK_ID", value=task_id),
+                                    client.V1EnvVar(name="AGENT_TYPE", value=agent_type),
                                 ],
                             )
                         ],
@@ -368,11 +338,5 @@ class K8SSandboxManager:
                 "namespace": self.config.namespace,
                 "image": self.config.image,
             },
-            "active_sandboxes": len(
-                [
-                    s
-                    for s in self._sandboxes.values()
-                    if s.status == "running"
-                ]
-            ),
+            "active_sandboxes": len([s for s in self._sandboxes.values() if s.status == "running"]),
         }

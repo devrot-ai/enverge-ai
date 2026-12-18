@@ -1,18 +1,31 @@
 """Tests for v0.6 features: error injection, adversarial agent, composite mutations,
 cross-template analysis, evaluation reports, and config_manager template."""
 
-import os
-import tempfile
-from pathlib import Path
-
 import pytest
-
-# Error Injection
-from forge.evaluation.error_injection import ErrorInjector, ErrorInjectionResult
 
 # Adversarial Agent
 from forge.agents.adversarial import AdversarialAgent, AdversarialResult
 from forge.agents.mock_agent import MockAgent
+
+# Core schemas
+from forge.core.schemas import (
+    RunResult,
+    RunStatus,
+    TaskCategory,
+    TaskSpec,
+    VerificationResult,
+    WorldSpec,
+)
+
+# Error Injection
+from forge.evaluation.error_injection import ErrorInjectionResult, ErrorInjector
+
+# Evaluation Report
+from forge.evaluation.report import EvaluationReport, EvaluationStats
+
+# Seeder
+# Templates
+from forge.world_factory import seeder, templates
 
 # Composite Mutations
 from forge.world_factory.composite import CompositeManager, CompositeMutation
@@ -20,28 +33,8 @@ from forge.world_factory.composite import CompositeManager, CompositeMutation
 # Cross-Template Analysis
 from forge.world_factory.cross_template import (
     CrossTemplateAnalyzer,
-    CrossTemplateResult,
 )
-
-# Evaluation Report
-from forge.evaluation.report import EvaluationReport, EvaluationStats
-
-# Core schemas
-from forge.core.schemas import (
-    RunResult,
-    RunStatus,
-    TaskSpec,
-    TaskCategory,
-    VerificationResult,
-    WorldSpec,
-)
-
-# Seeder
-from forge.world_factory import seeder
 from forge.world_factory.seeder import MutationPattern
-
-# Templates
-from forge.world_factory import templates
 
 
 class TestErrorInjector:
@@ -122,6 +115,7 @@ class TestAdversarialAgent:
 
     def _make_mock_agent(self):
         from forge.core.schemas import AgentConfig
+
         cfg = AgentConfig(
             agent_id="mock-test",
             agent_type="mock",

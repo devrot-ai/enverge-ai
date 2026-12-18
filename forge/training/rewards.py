@@ -100,23 +100,17 @@ class RewardComputer:
         # Public test partial credit
         if run_result.verification and run_result.verification.public_tests_passed:
             components["public_tests"] = self.PUBLIC_TEST_WEIGHT
-            explanations.append(
-                f"Public tests passed: +{self.PUBLIC_TEST_WEIGHT}"
-            )
+            explanations.append(f"Public tests passed: +{self.PUBLIC_TEST_WEIGHT}")
 
         # Hidden test bonus
         if run_result.verification and run_result.verification.hidden_tests_passed:
             components["hidden_tests"] = self.HIDDEN_TEST_BONUS
-            explanations.append(
-                f"Hidden tests passed: +{self.HIDDEN_TEST_BONUS}"
-            )
+            explanations.append(f"Hidden tests passed: +{self.HIDDEN_TEST_BONUS}")
 
         # Regression test bonus
         if run_result.verification and run_result.verification.regression_tests_passed:
             components["regression_tests"] = self.STATIC_ANALYSIS_BONUS
-            explanations.append(
-                f"Regression tests passed: +{self.STATIC_ANALYSIS_BONUS}"
-            )
+            explanations.append(f"Regression tests passed: +{self.STATIC_ANALYSIS_BONUS}")
 
         # Difficulty weight
         difficulty = task_spec.difficulty_level or 1
@@ -163,9 +157,7 @@ class RewardComputer:
                 reward = self.compute(run_result, task_spec)
                 rewards.append(reward)
             except Exception as e:
-                logger.error(
-                    f"Error computing reward for {run_result.run_id}: {e}"
-                )
+                logger.error(f"Error computing reward for {run_result.run_id}: {e}")
                 rewards.append(
                     RewardSignal(
                         total_reward=0.0,

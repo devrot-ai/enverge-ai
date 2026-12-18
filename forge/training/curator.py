@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from forge.core.schemas import RunResult, FailureCategory
+from forge.core.schemas import FailureCategory, RunResult
 
 
 @dataclass
@@ -112,10 +112,7 @@ class ExampleCurator:
             if result.passed:
                 continue
 
-            if (
-                result.diagnosis
-                and result.diagnosis.primary_category == FailureCategory.AGENT_FAILURE
-            ):
+            if result.diagnosis and result.diagnosis.primary_category == FailureCategory.AGENT_FAILURE:
                 steps = 0
                 if result.trajectory:
                     steps = len(result.trajectory.steps)
@@ -201,9 +198,7 @@ class ExampleCurator:
                     },
                     {
                         "role": "assistant",
-                        "content": (
-                            "Success" if ex.is_positive else "Failure"
-                        ),
+                        "content": ("Success" if ex.is_positive else "Failure"),
                     },
                 ],
                 "metadata": {

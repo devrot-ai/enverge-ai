@@ -13,7 +13,6 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -86,9 +85,7 @@ class LocalSandbox:
             duration = __import__("time").time() - start_time
 
             # Parse pytest output for test counts
-            tests_run, tests_passed, tests_failed, tests_errors = self._parse_output(
-                result.stdout
-            )
+            tests_run, tests_passed, tests_failed, tests_errors = self._parse_output(result.stdout)
 
             return LocalSandboxResult(
                 passed=result.returncode == 0,
@@ -153,9 +150,7 @@ class LocalSandbox:
 
             duration = __import__("time").time() - start_time
 
-            tests_run, tests_passed, tests_failed, tests_errors = self._parse_output(
-                result.stdout
-            )
+            tests_run, tests_passed, tests_failed, tests_errors = self._parse_output(result.stdout)
 
             return LocalSandboxResult(
                 passed=result.returncode == 0,
@@ -194,7 +189,7 @@ class LocalSandbox:
         Returns:
             Path to the temporary runner script.
         """
-        script_content = f'''
+        script_content = f"""
 import sys
 import os
 
@@ -205,7 +200,7 @@ sys.path.insert(0, workspace_dir)
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main(["{tests_dir}", "-v", "--tb=short"]))
-'''
+"""
         tmp_file = Path(tempfile.mktemp(suffix=".py"))
         tmp_file.write_text(script_content, encoding="utf-8")
         return tmp_file

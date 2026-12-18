@@ -132,9 +132,7 @@ class EvaluationReport:
                     if hasattr(run_result.diagnosis.primary_category, "value")
                     else str(run_result.diagnosis.primary_category)
                 )
-                stats.failure_categories[category] = (
-                    stats.failure_categories.get(category, 0) + 1
-                )
+                stats.failure_categories[category] = stats.failure_categories.get(category, 0) + 1
 
         # Calculate rates
         stats.pass_rate = stats.passed / stats.total_runs if stats.total_runs > 0 else 0.0
@@ -154,9 +152,7 @@ class EvaluationReport:
 
         # Difficulty pass rates
         for difficulty, s in difficulty_stats.items():
-            stats.difficulty_pass_rates[difficulty] = (
-                s["passed"] / s["total"] if s["total"] > 0 else 0.0
-            )
+            stats.difficulty_pass_rates[difficulty] = s["passed"] / s["total"] if s["total"] > 0 else 0.0
 
         return stats
 
@@ -176,8 +172,8 @@ class EvaluationReport:
             "",
             "## Summary",
             "",
-            f"| Metric | Value |",
-            f"|--------|-------|",
+            "| Metric | Value |",
+            "|--------|-------|",
             f"| Total Runs | {stats.total_runs} |",
             f"| Passed | {stats.passed} |",
             f"| Failed | {stats.failed} |",
@@ -194,9 +190,7 @@ class EvaluationReport:
             lines.append("")
             lines.append("| Category | Count | Percentage |")
             lines.append("|----------|-------|------------|")
-            for category, count in sorted(
-                stats.failure_categories.items(), key=lambda x: -x[1]
-            ):
+            for category, count in sorted(stats.failure_categories.items(), key=lambda x: -x[1]):
                 pct = count / stats.total_runs * 100 if stats.total_runs > 0 else 0
                 lines.append(f"| {category} | {count} | {pct:.1f}% |")
             lines.append("")
@@ -207,9 +201,7 @@ class EvaluationReport:
             lines.append("")
             lines.append("| Template | Pass Rate |")
             lines.append("|----------|-----------|")
-            for template, rate in sorted(
-                stats.template_pass_rates.items(), key=lambda x: -x[1]
-            ):
+            for template, rate in sorted(stats.template_pass_rates.items(), key=lambda x: -x[1]):
                 lines.append(f"| {template} | {rate:.1%} |")
             lines.append("")
 
@@ -219,9 +211,7 @@ class EvaluationReport:
             lines.append("")
             lines.append("| Agent | Pass Rate |")
             lines.append("|-------|-----------|")
-            for agent, rate in sorted(
-                stats.agent_pass_rates.items(), key=lambda x: -x[1]
-            ):
+            for agent, rate in sorted(stats.agent_pass_rates.items(), key=lambda x: -x[1]):
                 lines.append(f"| {agent} | {rate:.1%} |")
             lines.append("")
 
@@ -255,15 +245,11 @@ class EvaluationReport:
 
         # Low overall pass rate
         if stats.pass_rate < 0.3:
-            recommendations.append(
-                "- **Low overall pass rate**: Consider easier tasks or better agents."
-            )
+            recommendations.append("- **Low overall pass rate**: Consider easier tasks or better agents.")
 
         # High overall pass rate
         if stats.pass_rate > 0.9:
-            recommendations.append(
-                "- **High overall pass rate**: Consider increasing task difficulty."
-            )
+            recommendations.append("- **High overall pass rate**: Consider increasing task difficulty.")
 
         # Template-specific issues
         for template, rate in stats.template_pass_rates.items():

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from forge.agents.base import BaseAgent
+from forge.agents.tools import validate_path
 from forge.core.schemas import (
     AgentConfig,
     RunConfig,
@@ -29,6 +30,7 @@ from forge.core.schemas import (
     Trajectory,
     TrajectoryStep,
 )
+from forge.sandbox.runtime import run_in_sandbox
 
 logger = logging.getLogger(__name__)
 
@@ -226,10 +228,7 @@ class ClaudeAgent(BaseAgent):
             except Exception as e:
                 logger.warning("Failed to initialize Claude agent: %s", e)
         else:
-            logger.warning(
-                "Anthropic SDK or API key not available. "
-                "ClaudeAgent will return error trajectory."
-            )
+            logger.warning("Anthropic SDK or API key not available. " "ClaudeAgent will return error trajectory.")
 
     def execute(
         self,
@@ -291,9 +290,7 @@ class ClaudeAgent(BaseAgent):
                     self._token_usage["output_tokens"] += response.usage.output_tokens
 
                 # Check for tool calls
-                if any(
-                    block.type == "tool_use" for block in response.content
-                ):
+                if any(block.type == "tool_use" for block in response.content):
                     # Add assistant message
                     messages.append(
                         {
@@ -307,9 +304,7 @@ class ClaudeAgent(BaseAgent):
                         if block.type == "tool_use":
                             tool_name = block.name
                             tool_input = block.input
-                            tool_result = self._execute_tool(
-                                tool_name, tool_input, workspace
-                            )
+                            tool_result = self._execute_tool(tool_name, tool_input, workspace)
 
                             duration = time.time() - step_start
                             trajectory.steps.append(
@@ -361,9 +356,7 @@ class ClaudeAgent(BaseAgent):
                             success=True,
                         )
                     )
-                    messages.append(
-                        {"role": "assistant", "content": text}
-                    )
+                    messages.append({"role": "assistant", "content": text})
                     # If no tool call, agent may be done
                     break
 
@@ -387,15 +380,12 @@ class ClaudeAgent(BaseAgent):
         trajectory.status = "completed"
         return trajectory
 
-    def _execute_tool(
-        self, tool_name: str, tool_input: dict[str, Any], workspace: Path
-    ) -> dict[str, Any]:
+    def _execute_tool(self, tool_name: str, tool_input: dict[str, Any], workspace: Path) -> dict[str, Any]:
         """Execute a tool call inline."""
         try:
+            workspace = workspace.resolve()
             if tool_name == "list_files":
-                target = workspace / tool_input.get("path", ".")
-                if not str(target.resolve()).startswith(str(workspace.resolve())):
-                    return {"output": "Error: Path traversal detected.", "success": False}
+                target = validate_path(workspace, tool_input.get("path", "."))
                 items = []
                 if target.is_dir():
                     for item in target.iterdir():
@@ -403,35 +393,28 @@ class ClaudeAgent(BaseAgent):
                 return {"output": json.dumps({"files": sorted(items)}), "success": True}
 
             elif tool_name == "read_file":
-                target = workspace / tool_input.get("path", "")
-                if not str(target.resolve()).startswith(str(workspace.resolve())):
-                    return {"output": "Error: Path traversal detected.", "success": False}
+                target = validate_path(workspace, tool_input.get("path", ""))
                 if not target.is_file():
                     return {"output": f"Error: File not found: {target}", "success": False}
                 return {"output": target.read_text(encoding="utf-8", errors="replace"), "success": True}
 
             elif tool_name == "search_code":
                 pattern = tool_input.get("pattern", "")
-                search_dir = workspace / tool_input.get("path", ".")
-                if not str(search_dir.resolve()).startswith(str(workspace.resolve())):
-                    return {"output": "Error: Path traversal detected.", "success": False}
+                search_dir = validate_path(workspace, tool_input.get("path", "."))
                 results = []
                 for py_file in search_dir.rglob("*.py"):
                     try:
+                        py_file = validate_path(workspace, py_file.relative_to(workspace).as_posix())
                         content = py_file.read_text(encoding="utf-8", errors="replace")
                         for i, line in enumerate(content.splitlines(), 1):
                             if pattern in line:
-                                results.append(
-                                    f"{py_file.relative_to(workspace)}:{i}: {line.strip()}"
-                                )
+                                results.append(f"{py_file.relative_to(workspace)}:{i}: {line.strip()}")
                     except Exception:
                         pass
                 return {"output": json.dumps({"matches": results[:50]}), "success": True}
 
             elif tool_name == "write_file":
-                target = workspace / tool_input.get("path", "")
-                if not str(target.resolve()).startswith(str(workspace.resolve())):
-                    return {"output": "Error: Path traversal detected.", "success": False}
+                target = validate_path(workspace, tool_input.get("path", ""))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(tool_input.get("content", ""), encoding="utf-8")
                 return {
@@ -440,9 +423,7 @@ class ClaudeAgent(BaseAgent):
                 }
 
             elif tool_name == "edit_file":
-                target = workspace / tool_input.get("path", "")
-                if not str(target.resolve()).startswith(str(workspace.resolve())):
-                    return {"output": "Error: Path traversal detected.", "success": False}
+                target = validate_path(workspace, tool_input.get("path", ""))
                 content = target.read_text(encoding="utf-8", errors="replace")
                 old = tool_input.get("old_text", "")
                 new = tool_input.get("new_text", "")
@@ -452,31 +433,31 @@ class ClaudeAgent(BaseAgent):
                 return {"output": "File edited successfully", "success": True}
 
             elif tool_name == "execute_command":
-                import subprocess
-
                 cmd = tool_input.get("command", "")
-                timeout = tool_input.get("timeout", 30)
-                result = subprocess.run(
-                    cmd, shell=True, cwd=str(workspace),
-                    capture_output=True, text=True, timeout=timeout,
+                timeout = min(int(tool_input.get("timeout", 30)), 300)
+                result = run_in_sandbox(
+                    workspace,
+                    ["sh", "-lc", cmd],
+                    timeout=timeout,
                 )
                 output = result.stdout
                 if result.stderr:
                     output += result.stderr
-                return {"output": output[:10000], "success": result.returncode == 0}
+                return {"output": output[:10000], "success": result.exit_code == 0}
 
             elif tool_name == "run_tests":
-                import subprocess
-
-                test_path = tool_input.get("test_path", str(workspace))
-                result = subprocess.run(
-                    ["python", "-m", "pytest", test_path, "-v", "--tb=short"],
-                    cwd=str(workspace), capture_output=True, text=True, timeout=60,
+                test_path = tool_input.get("test_path", ".")
+                test_full_path = validate_path(workspace, test_path)
+                relative_test_path = test_full_path.relative_to(workspace.resolve()).as_posix()
+                result = run_in_sandbox(
+                    workspace,
+                    ["python", "-m", "pytest", relative_test_path, "-v", "--tb=short"],
+                    timeout=60,
                 )
                 output = result.stdout
                 if result.stderr:
                     output += result.stderr
-                return {"output": output[:10000], "success": result.returncode == 0}
+                return {"output": output[:10000], "success": result.exit_code == 0}
 
             elif tool_name == "task_complete":
                 return {

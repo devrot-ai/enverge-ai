@@ -157,26 +157,18 @@ class ParallelRunner:
             **{k: v for k, v in config_data.items() if k != "agent_type"},
         )
 
-        logger.info(
-            f"Running {len(tasks)} tasks in parallel with {self.max_workers} "
-            f"workers using {agent_type}"
-        )
+        logger.info(f"Running {len(tasks)} tasks in parallel with {self.max_workers} " f"workers using {agent_type}")
 
         start_time = datetime.utcnow()
 
         # Create one agent per worker to avoid shared state
-        agents = [
-            self.registry.create(agent_config_obj)
-            for _ in range(min(self.max_workers, len(tasks)))
-        ]
+        agents = [self.registry.create(agent_config_obj) for _ in range(min(self.max_workers, len(tasks)))]
 
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {}
             for i, (task, world) in enumerate(zip(tasks, worlds)):
                 agent = agents[i % len(agents)]
-                future = executor.submit(
-                    _run_single_task, task, world, agent, self.artifacts_dir
-                )
+                future = executor.submit(_run_single_task, task, world, agent, self.artifacts_dir)
                 futures[future] = task.task_id
 
             for future in as_completed(futures):

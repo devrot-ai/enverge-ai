@@ -1957,7 +1957,7 @@ def test_middleware_chain():
 import sys
 sys.path.insert(0, ".")
 
-from app import View, QuerySet
+from app import User, View, QuerySet
 
 
 def test_csrf_check_on_post():
@@ -2953,7 +2953,7 @@ def test_state_deep_copy():
     assert len(state2["data"]) == 3, "State should be deep copied"
 '''
 
-    reference_fix_react = '''"""Reference solution for React App bugs."""
+    reference_fix_react = r'''"""Reference solution for React App bugs."""
 
 def sanitize_fixed(self, value: str) -> str:
     """Fixed: properly sanitize HTML input."""
@@ -3380,6 +3380,8 @@ def _register_config_manager() -> None:
     app_code = '''"""Config Manager - Configuration loading, validation, merging, and secrets."""
 
 import os
+from __future__ import annotations
+
 from typing import Any, Optional
 
 
@@ -3658,7 +3660,7 @@ def test_secret_short_masking():
     assert sm.mask_secret("ab") == "**"
 '''
 
-    reference_fix_config = '''"""Reference solution for Config Manager bugs."""
+    reference_fix_config = r'''"""Reference solution for Config Manager bugs."""
 
 def resolve_fixed(self, config: dict[str, Any]) -> dict[str, Any]:
     """Fixed: properly resolve environment variables."""
@@ -3731,6 +3733,8 @@ def _register_browser_automation() -> None:
 Provides Browser, Page, Element, Selector, and Action classes
 for simulating browser automation patterns.
 """
+
+from __future__ import annotations
 
 from typing import Any, Optional
 
@@ -4582,6 +4586,7 @@ class Lexer:
                 self.tokens.append(("NUMBER", source[start:i]))
             elif source[i] in "+-*/=(){};,":
                 self.tokens.append(("OP", source[i]))
+                i += 1
             else:
                 i += 1
         return self.tokens
@@ -4807,6 +4812,7 @@ def tokenize_fixed(self, source: str) -> list:
             self.tokens.append(("NUMBER", source[start:i]))
         elif source[i] in "+-*/=(){};,":
             self.tokens.append(("OP", source[i]))
+            i += 1
         else:
             i += 1
     return self.tokens

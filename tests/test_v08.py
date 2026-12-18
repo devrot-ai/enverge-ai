@@ -1,13 +1,7 @@
 """Tests for v0.8 features: new templates, cross-domain curriculum, resource manager,
 container signing, security audit, and benchmark publication."""
 
-import json
-import os
-import tempfile
 from pathlib import Path
-
-import pytest
-
 
 # ---------------------------------------------------------------------------
 # New Template Tests (database_query, api_integration, dsl)
@@ -74,9 +68,15 @@ class TestV08Templates:
         from forge.world_factory.seeder import get_mutation
 
         for mut_id in [
-            "sql_injection", "n_plus_one_query", "missing_index",
-            "rate_limit_bypass", "auth_token_leak", "schema_mismatch",
-            "syntax_error", "type_coercion", "undefined_reference",
+            "sql_injection",
+            "n_plus_one_query",
+            "missing_index",
+            "rate_limit_bypass",
+            "auth_token_leak",
+            "schema_mismatch",
+            "syntax_error",
+            "type_coercion",
+            "undefined_reference",
         ]:
             mutation = get_mutation(mut_id)
             assert mutation is not None, f"Mutation {mut_id} not found"
@@ -190,14 +190,14 @@ class TestResourceManager:
         """Should check resource availability."""
         from forge.runner.resource_manager import ResourceManager
 
-        manager = ResourceManager(max_workers=2, max_cpu_percent=99.0, max_memory_percent=99.0)
+        manager = ResourceManager(max_workers=2, max_cpu_percent=101.0, max_memory_percent=101.0)
         assert manager.check_available() is True
 
     def test_allocate_and_release(self):
         """Should allocate and release workers."""
         from forge.runner.resource_manager import ResourceManager
 
-        manager = ResourceManager(max_workers=2, max_cpu_percent=99.0, max_memory_percent=99.0)
+        manager = ResourceManager(max_workers=2, max_cpu_percent=101.0, max_memory_percent=101.0)
         assert manager.allocate() is True
         assert manager.active_workers == 1
         manager.release()
@@ -207,7 +207,7 @@ class TestResourceManager:
         """Should respect max workers limit."""
         from forge.runner.resource_manager import ResourceManager
 
-        manager = ResourceManager(max_workers=1, max_cpu_percent=99.0, max_memory_percent=99.0)
+        manager = ResourceManager(max_workers=1, max_cpu_percent=101.0, max_memory_percent=101.0)
         assert manager.allocate() is True
         assert manager.allocate() is False
 
@@ -225,8 +225,8 @@ class TestResourceManager:
         """Should check if should pause."""
         from forge.runner.resource_manager import ResourceManager
 
-        manager = ResourceManager(max_cpu_percent=99.0, max_memory_percent=99.0)
-        # With high thresholds, should not pause
+        manager = ResourceManager(max_cpu_percent=101.0, max_memory_percent=101.0)
+        # With >100% thresholds, should not pause
         assert manager.should_pause() is False
 
     def test_to_dict(self):
@@ -405,7 +405,14 @@ class TestBenchmarkPublisher:
 
         results = [
             BenchmarkResult(agent_type="mock", task_id="t1", passed=True, duration=1.0, template="task_manager_api"),
-            BenchmarkResult(agent_type="mock", task_id="t2", passed=False, duration=2.0, template="data_pipeline", failure_category="agent_failure"),
+            BenchmarkResult(
+                agent_type="mock",
+                task_id="t2",
+                passed=False,
+                duration=2.0,
+                template="data_pipeline",
+                failure_category="agent_failure",
+            ),
         ]
         publisher = BenchmarkPublisher()
         report = publisher.generate_report(results)

@@ -42,6 +42,17 @@ python -m uvicorn forge.api.app:app --reload --port 8000
 streamlit run dashboard/app.py
 ```
 
+## Sandboxed execution
+
+ForgeLab runs agent-provided scripts and repository tests in Docker; it fails closed rather than executing them on the host. Install the package (which includes the Docker SDK), start the Docker daemon, then build the sandbox image:
+
+```bash
+pip install -e .
+docker build -f Dockerfile.sandbox -t forgelab/sandbox:python3.11 .
+```
+
+Set `FORGELAB_SANDBOX_IMAGE` if you use a different image tag. CPU, memory, process, network, and timeout limits are configurable in `configs/default.yaml` or through the corresponding `FORGELAB_SANDBOX_*` environment variables.
+
 ## Architecture
 
 ![ForgeLab Architecture](docs/images/architecture.svg)
@@ -58,7 +69,7 @@ forge/
 ├── diagnosis/      # Failure attribution (6 categories)
 ├── curriculum/     # Adaptive task selection
 ├── experiments/    # Experiment management and stats
-├── sandbox/        # Isolated execution (Docker + local fallback)
+├── sandbox/        # Isolated execution (Docker; fails closed when unavailable)
 ├── training/       # Trajectory export, rewards, data curation
 ├── api/            # FastAPI REST backend
 ├── db/             # SQLAlchemy models (SQLite)

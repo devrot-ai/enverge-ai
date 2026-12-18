@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import random
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -71,13 +71,13 @@ class ErrorInjector:
     ]
 
     ATTRIBUTE_ERROR_INJECTIONS = [
-        '    _attr_check = nonexistent_variable_xyz.attr  # attr check\n',
-        '    _attr_check = None.nonexistent_method()  # attr check\n',
+        "    _attr_check = nonexistent_variable_xyz.attr  # attr check\n",
+        "    _attr_check = None.nonexistent_method()  # attr check\n",
     ]
 
     RUNTIME_ERROR_INJECTIONS = [
-        '    _runtime_check = 1 / 0  # runtime check\n',
-        '    _runtime_check = [1, 2, 3][999]  # runtime check\n',
+        "    _runtime_check = 1 / 0  # runtime check\n",
+        "    _runtime_check = [1, 2, 3][999]  # runtime check\n",
     ]
 
     ERROR_TYPE_MAP = {
