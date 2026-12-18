@@ -1,18 +1,18 @@
 # ForgeLab
 
-A research platform for testing and improving autonomous coding agents.
+A benchmark platform for coding agents.
 
-ForgeLab creates broken code repositories, runs AI agents against them, checks if the fixes actually work, figures out why they failed when they do, then uses those insights to generate better training tasks. The whole loop runs automatically.
+ForgeLab creates buggy repositories, asks agents to fix them, and checks their work in a sandbox. It records results to help compare agents and shape future tasks.
 
 ## The Problem
 
-Most coding agent benchmarks use static task sets. Agents memorize them. Researchers can't tell if a failure is the agent's fault or a bad task. And there's no way to automatically generate harder challenges based on what an agent struggles with.
+Static benchmarks can be memorized, and a failed run may point to a bad task rather than a weak agent. ForgeLab generates tasks, validates them independently, and uses results to guide task selection.
 
-ForgeLab addresses three gaps:
+It focuses on three things:
 
-1. **Can we generate valid coding tasks programmatically?** — Yes, via template-based world generation with independent validation.
-2. **Can we tell why an agent failed?** — Yes, via a 6-category failure attribution engine that distinguishes agent bugs from task bugs from environment issues.
-3. **Can we use those failures to improve training?** — Yes, via adaptive curriculum that tracks capability scores and generates targeted tasks.
+1. Generate tasks from reusable templates.
+2. Separate agent failures from task and environment issues.
+3. Adjust task difficulty based on results.
 
 ## How It Compares
 
@@ -84,91 +84,67 @@ forge/
 
 ![ForgeLab Pipeline](docs/images/pipeline.svg)
 
-Each step is independent. Worlds are validated before agents see them. Fixes are verified separately from the agent. Failures are categorized so you know whether the agent, task, or environment was at fault.
+Worlds are validated before agents see them. Fixes are checked independently, and failures are attributed to the agent, task, or environment.
 
 ## In Action
 
 ### Overview Dashboard
 
-The main dashboard shows real-time metrics from all runs. Five metric cards display worlds generated, tasks created, total runs, passes, and currently-running agents. Below that, a pass/fail bar chart and a failure attribution pie chart break down results by category (agent failure, environment failure, task failure, etc.). A recent runs table shows the last 10 executions with status, duration, and pass/fail indicators.
-
-**What you see:** At-a-glance health of your entire experiment. Green bars mean agents are fixing bugs. Red slices in the pie chart tell you what's going wrong and why.
+Shows world, task, and run totals, pass rate, failure categories, and recent runs.
 
 ### Worlds Page
 
-Lists all generated broken repositories with their template name, mutation type, seed value, and creation timestamp. Each world is a self-contained Python repository with a specific bug injected — for example, `task_manager_api` with a `pagination_boundary` mutation means the pagination logic returns wrong results at edge cases.
-
-**What you see:** Every broken repo ForgeLab created, organized by when it was generated. Click through to see the actual code and the bug that was injected.
+Lists generated repositories with their template, mutation, seed, and creation time.
 
 ### Tasks Page
 
-Shows all tasks derived from worlds, including task ID, world reference, category, difficulty level (1-5), validation status, and description. The "Show validated only" filter lets you hide tasks that haven't passed independent validation.
-
-**What you see:** The actual coding challenges agents will face. Each task describes what's broken and what needs to be fixed, with difficulty ratings that auto-adjust based on agent performance.
+Lists tasks with their world, category, difficulty, validation status, and description. Filter to show validated tasks only.
 
 ### Runs Page
 
-The most detailed view. Filter by agent type, status, pass/fail, or search by task/run ID. Each run expands to show task details, agent used, duration, step count, and error messages. The trajectory timeline shows every tool call the agent made — file reads, edits, test runs — with timing and success/failure status. Code diff viewer shows side-by-side comparison of original vs. agent-modified code. Export buttons download results as JSON or CSV.
-
-**What you see:** Every agent execution in detail. You can see exactly what the agent did, step by step, and whether it actually fixed the bug or made things worse.
+Filter runs by agent, status, or result, then search by task or run ID. Expand a run to inspect its steps, verification, diagnosis, and code changes. Export results as JSON or CSV.
 
 ### Failure Analysis Page
 
-Pie chart showing the distribution of failure categories. Expandable sections group failures by type — agent failure (the agent wrote wrong code), environment failure (Docker/sandbox issues), task failure (the task itself was invalid), verifier failure (tests couldn't run), infrastructure failure (system resources), and unknown. Each failure includes confidence scores and evidence.
-
-**What you see:** Why things failed. This is the core research value — knowing whether a failure is the agent's fault or a problem with the task or environment.
+Groups diagnoses by category and shows confidence scores and supporting evidence.
 
 ### Curriculum Page
 
-Shows the adaptive curriculum state: per-agent capability scores across different task categories, difficulty levels, and selected tasks. The curriculum tracks which tasks each agent has seen, how it performed, and automatically adjusts difficulty. Cross-domain knowledge transfer shows how performance in one area affects task selection in another.
-
-**What you see:** How the system learns. Agents that struggle with null handling get more null handling tasks. Agents that excel get harder challenges. The curriculum adapts in real-time.
+Shows capability scores, selected tasks, and history. Task difficulty adjusts based on agent results.
 
 ### Experiments Page
 
-Lists all experiments — both preset (A-D, ablation studies, difficulty scaling, cross-template) and custom YAML-defined experiments. Shows experiment status, agent types, task counts, and results. A/B test comparison shows side-by-side agent performance with statistical significance testing.
-
-**What you see:** Structured research experiments. Compare two agents on the same tasks, measure tool importance through ablation, or test how agents scale across difficulty levels.
+Lists preset and custom experiments with status, agents, tasks, and results. Compare agents with statistical tests.
 
 ## What's Included
 
-**Environments:** 14 templates covering common patterns — APIs, data pipelines, web apps, ORMs, config systems, DSLs, browser automation, and more. 37 mutation types inject realistic bugs: null handling, SQL injection, CSRF, rate limiting, XSS, transaction leaks, and others.
-
-**Agents:** Six built-in agent types. `MockAgent` for testing without API keys. `RuleBasedAgent` with pre-built repair rules for all 37 mutation types. `ScriptAgent` for running your own Python scripts. `OpenAI-compatible` agent with tool calling. `ClaudeAgent` for Anthropic's Claude API. `OpenSourceAgent` for local models via Ollama/vLLM. Plus an adversarial wrapper for stress testing. All agents degrade gracefully when their external service is unavailable.
-
-**Evaluation:** Independent test verification (public + hidden tests), static analysis (flake8/mypy), fuzzing-based edge case testing, performance regression detection, and code diff viewing.
-
-**Failure Diagnosis:** 6-category attribution engine — agent failure, environment failure, task failure, verifier failure, infrastructure failure, or uncertain. Each diagnosis includes evidence.
-
-**Curriculum:** Adaptive task selection that tracks per-agent capability scores, auto-adjusts difficulty, supports cross-domain knowledge transfer, and persists state between sessions.
-
-**Experiments:** 7 preset experiments (ablation studies, difficulty scaling, cross-template generalization, etc.), A/B testing with statistical significance, custom YAML-based experiment definitions, and MLflow integration.
-
-**Interfaces:** FastAPI backend (26 routes), Streamlit dashboard with filtering and charts, and a full Typer CLI.
-
-**Training Data:** Normalized trajectory export (JSONL), difficulty-weighted reward signals, positive/negative example curation, SFT and RL format export, and dataset versioning.
-
-**Training Integration:** Hugging Face TRL for SFT/DPO fine-tuning, GRPO for reinforcement learning, Microsoft Agent Lightning for distributed execution. All degrade gracefully when ML frameworks aren't installed.
-
-**Security:** Docker sandbox isolation, network policies, container image signing, and automated security audits.
+- **Worlds:** 14 templates and 37 bug mutations, from null handling to SQL injection.
+- **Agents:** Mock, rule-based, script, OpenAI-compatible, Claude, and local Ollama/vLLM agents.
+- **Evaluation:** Public and hidden tests, static checks, fuzzing, and code diffs.
+- **Diagnosis:** Attributes failures to the agent, task, verifier, environment, or infrastructure.
+- **Curriculum:** Tracks agent performance and adjusts task difficulty.
+- **Experiments:** Presets, custom YAML runs, agent comparisons, and MLflow integration.
+- **Interfaces:** FastAPI, a Streamlit dashboard, and the `forgelab` CLI.
+- **Training data:** Export trajectories, curate examples, and version datasets.
+- **Security:** Docker-based isolation with network and resource limits.
 
 ## CLI
 
 ```bash
-forgelab init                          # Set up database and directories
-forgelab doctor                        # Check system health
-forgelab world generate                # Generate a broken repo
-forgelab run --task-id X               # Run an agent on a task
-forgelab benchmark run --agent mock    # Evaluate an agent
-forgelab experiment run --preset A     # Run a preset experiment
-forgelab export --format json          # Export run data
-forgelab serve                         # Start the API server
-forgelab --help                        # See all commands
+forgelab init                       # Create a workspace
+forgelab doctor                     # Check dependencies
+forgelab world generate             # Create a world
+forgelab run --task-id X            # Run an agent
+forgelab benchmark run --agent mock # Run a benchmark
+forgelab experiment run --preset A  # Run an experiment
+forgelab export --format json       # Export results
+forgelab serve                      # Start the API
+forgelab --help                     # List commands
 ```
 
-## Deploy to Vercel
+## Vercel demo
 
-ForgeLab deploys to Vercel as serverless Python functions with an interactive dashboard frontend:
+Deploy the serverless API and frontend with the Vercel CLI:
 
 ```bash
 # Install Vercel CLI
@@ -179,35 +155,24 @@ vercel login
 vercel --prod
 ```
 
-**Live demo:** The landing page shows real-time API health, template/mutation counts, and interactive world generation. All API endpoints are tested and verified.
+Live demo: [envergeai.vercel.app](https://envergeai.vercel.app/)
 
-### Vercel API Endpoints (Verified ✓)
+The demo includes an API browser and a world generator. Available endpoints:
 
-## Live Demo: https://envergeai.vercel.app/
+| Endpoint | Purpose |
+|---|---|
+| `/health` | Service status |
+| `/` | Landing page |
+| `/api/v1/templates` | List templates |
+| `/api/v1/mutations` | List mutations |
+| `/api/v1/worlds/generate` | Generate a world |
+| `/api/v1/experiments` | List experiment presets |
+| `/api/v1/benchmark` | View benchmark stats |
+| `/api/v1/docs` | API documentation |
 
-All endpoints verified live on Vercel (deployed from this repo):
+Run `python -m pytest tests/test_vercel.py -v` to check the endpoints locally.
 
-| Endpoint | Status | Response |
-|---|---|---|
-| `/health` | ✅ 200 | `{"status":"ok","version":"0.9.0","environment":"vercel"}` |
-| `/` | ✅ 200 | Landing page with project info |
-| `/api/v1/templates` | ✅ 200 | 14 templates listed |
-| `/api/v1/mutations` | ✅ 200 | 37 mutations listed |
-| `/api/v1/worlds/generate` | ✅ 200 | Generates broken repos on demand |
-| `/api/v1/experiments` | ✅ 200 | 7 preset experiments |
-| `/api/v1/benchmark` | ✅ 200 | Benchmark stats |
-| `/api/v1/docs` | ✅ 200 | API documentation |
-
-Run `python -m pytest tests/test_vercel.py -v` to verify locally (12 tests).
-
-### What's on Vercel
-
-- **Interactive dashboard** — dark-themed frontend with live API connection
-- **World generator** — pick a template and mutation, generate a broken repo
-- **API explorer** — browse all endpoints with live responses
-- **Template/mutation browser** — see all 14 templates and 37 mutations
-
-### What requires local setup
+### Requires local setup
 
 - Streamlit dashboard (`streamlit run dashboard/app.py`)
 - Long-running agent executions (`forgelab run --task-id X`)
@@ -231,7 +196,7 @@ Environment variables:
 pytest tests/ -v
 ```
 
-645+ tests covering Vercel API endpoints, core schemas, world generation, mutations, validation, agents, runner, evaluation, diagnosis, curriculum, experiments, sandbox, training adapter, Alembic migrations, seed task loader, and integration tests. The full suite runs in ~15 seconds.
+The suite covers the API, world generation, agents, evaluation, sandbox, training, migrations, and integration tests.
 
 ## Limitations
 

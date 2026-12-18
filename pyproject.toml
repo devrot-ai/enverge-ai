@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "forgelab"
 version = "0.1.0"
-description = "Adaptive environment factory for autonomous software engineering agents"
+description = "A benchmark platform for coding agents"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

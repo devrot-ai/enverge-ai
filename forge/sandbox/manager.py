@@ -25,6 +25,8 @@ from forge.sandbox.policies import SandboxPolicy
 
 logger = logging.getLogger(__name__)
 
+# First rule: untrusted code stays in the sandbox.
+
 
 # ---------------------------------------------------------------------------
 # Security Policies

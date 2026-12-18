@@ -17,7 +17,7 @@ import typer
 
 app = typer.Typer(
     name="forgelab",
-    help="ForgeLab — adaptive environment factory for autonomous agents",
+    help="Generate coding tasks and evaluate agents.",
     add_completion=False,
 )
 
@@ -131,7 +131,7 @@ def doctor():
 # ---------------------------------------------------------------------------
 
 
-world_app = typer.Typer(help="Manage software environments (worlds)")
+world_app = typer.Typer(help="Generate and validate worlds.")
 app.add_typer(world_app, name="world")
 
 
@@ -142,7 +142,7 @@ def world_generate(
     seed: int | None = None,
     output: str = "./worlds",
 ):
-    """Generate a new software environment with a seeded bug."""
+    """Generate a world with a seeded bug."""
     try:
         from forge.world_factory.generator import WorldGenerator
     except ImportError as e:
@@ -227,7 +227,7 @@ def world_validate(
 # ---------------------------------------------------------------------------
 
 
-task_app = typer.Typer(help="Manage tasks")
+task_app = typer.Typer(help="Generate and inspect tasks.")
 app.add_typer(task_app, name="task")
 
 
@@ -236,7 +236,7 @@ def task_generate(
     world_path: str,
     output: str = "./tasks",
 ):
-    """Generate a task specification from a world manifest or world ID."""
+    """Create a task from a world."""
     try:
         from forge.core.schemas import WorldSpec
         from forge.task_factory.generator import TaskGenerator
@@ -272,7 +272,7 @@ def task_list():
     """List available tasks."""
     tasks_dir = Path("./tasks")
     if not tasks_dir.exists():
-        typer.echo("No tasks directory found. Run 'forgelab init' first.")
+        typer.echo("No tasks directory. Run 'forgelab init' first.")
         return
 
     tasks = list(tasks_dir.glob("*.json"))
@@ -320,7 +320,7 @@ def task_validate(
 # ---------------------------------------------------------------------------
 
 
-agent_app = typer.Typer(help="Manage agents")
+agent_app = typer.Typer(help="List available agents.")
 app.add_typer(agent_app, name="agent")
 
 
@@ -452,7 +452,7 @@ def run_inspect(
 # ---------------------------------------------------------------------------
 
 
-curriculum_app = typer.Typer(help="Inspect adaptive curriculum")
+curriculum_app = typer.Typer(help="Inspect curriculum state.")
 app.add_typer(curriculum_app, name="curriculum")
 
 
@@ -461,7 +461,7 @@ def curriculum_inspect():
     """Inspect the current curriculum state."""
     curriculum_file = Path("./curriculum_state.json")
     if not curriculum_file.exists():
-        typer.echo("No curriculum state found. Run some experiments first.")
+        typer.echo("No curriculum state yet. Run an experiment first.")
         return
 
     try:
@@ -486,7 +486,7 @@ def curriculum_inspect():
 # ---------------------------------------------------------------------------
 
 
-experiment_app = typer.Typer(help="Manage experiments")
+experiment_app = typer.Typer(help="Create and inspect experiments.")
 app.add_typer(experiment_app, name="experiment")
 
 
@@ -623,7 +623,7 @@ def export(
 # ---------------------------------------------------------------------------
 
 
-db_app = typer.Typer(help="Manage database migrations")
+db_app = typer.Typer(help="Run database migrations.")
 app.add_typer(db_app, name="db")
 
 
@@ -673,7 +673,7 @@ def db_current():
 # ---------------------------------------------------------------------------
 
 
-benchmark_app = typer.Typer(help="Run benchmark evaluations")
+benchmark_app = typer.Typer(help="Run agent benchmarks.")
 app.add_typer(benchmark_app, name="benchmark")
 
 
@@ -723,7 +723,7 @@ def benchmark_run(
         typer.echo("No tasks found to benchmark.")
         return
 
-    typer.echo(f"Starting benchmark: {len(task_list)} tasks with {agent_type} agent")
+    typer.echo(f"Benchmarking {len(task_list)} tasks with {agent_type}.")
     typer.echo()
 
     runner = BenchmarkRunner(agent=agent)
@@ -749,7 +749,7 @@ def benchmark_run(
 # ---------------------------------------------------------------------------
 
 
-heldout_app = typer.Typer(help="Manage held-out evaluation sets")
+heldout_app = typer.Typer(help="Create and inspect held-out tasks.")
 app.add_typer(heldout_app, name="heldout")
 
 
@@ -802,7 +802,7 @@ def heldout_list(
 # ---------------------------------------------------------------------------
 
 
-train_app = typer.Typer(help="Manage training data versions and curation")
+train_app = typer.Typer(help="Version and export training data.")
 app.add_typer(train_app, name="train")
 
 
@@ -1036,7 +1036,7 @@ def serve(
 # Snapshot commands
 # ---------------------------------------------------------------------------
 
-snapshot_app = typer.Typer(help="Workspace snapshot management")
+snapshot_app = typer.Typer(help="Capture and restore workspaces.")
 app.add_typer(snapshot_app, name="snapshot")
 
 

@@ -1,9 +1,4 @@
-"""ForgeLab Streamlit Dashboard.
-
-A research-lab control panel for monitoring and managing ForgeLab operations.
-Connects to the SQLite database to display real metrics from worlds, tasks,
-runs, failure diagnoses, and curriculum state.
-"""
+"""ForgeLab dashboard for worlds, tasks, runs, and experiments."""
 
 from __future__ import annotations
 
@@ -54,7 +49,7 @@ def get_db():
 # ---------------------------------------------------------------------------
 
 page = st.sidebar.selectbox(
-    "Navigate",
+    "Page",
     ["Overview", "Worlds", "Tasks", "Runs", "Failure Analysis", "Curriculum", "Experiments"],
 )
 
@@ -68,8 +63,8 @@ st.sidebar.markdown(f"**Base dir:** `{BASE_DIR}`")
 
 
 def render_overview():
-    st.title("ForgeLab — Overview")
-    st.caption("Research-grade adaptive environment factory for autonomous agents")
+    st.title("Overview")
+    st.caption("Generate coding tasks and evaluate agents.")
 
     session = get_db()
     try:
@@ -97,7 +92,7 @@ def render_overview():
     # Success rate with chart
     if total_runs > 0:
         success_rate = passed_runs / total_runs
-        st.subheader(f"Success Rate: {success_rate:.1%}")
+        st.subheader(f"Pass rate: {success_rate:.1%}")
         st.progress(success_rate)
 
         # Pass/Fail bar chart
@@ -174,7 +169,7 @@ def render_overview():
                     for ev in evidence[:2]:
                         st.write(f"  - {ev}")
     else:
-        st.info("No failure diagnoses yet. Run some agents to collect data.")
+        st.info("No diagnoses yet. Run an agent to see results.")
 
     # Recent runs
     st.subheader("Recent Runs")
@@ -199,7 +194,7 @@ def render_overview():
             df = pd.DataFrame(rows)
             st.dataframe(df, use_container_width=True, hide_index=True)
         else:
-            st.info("No runs yet. Generate a world, create a task, and run an agent.")
+            st.info("No runs yet. Generate a world and task, then run an agent.")
     finally:
         session.close()
 
@@ -210,7 +205,7 @@ def render_overview():
 
 
 def render_worlds():
-    st.title("Environment Factory")
+    st.title("Worlds")
 
     session = get_db()
     try:
@@ -235,7 +230,7 @@ def render_worlds():
         df = pd.DataFrame(rows)
         st.dataframe(df, use_container_width=True, hide_index=True)
     else:
-        st.info("No worlds generated yet. Use the CLI: `forgelab world generate`")
+        st.info("No worlds yet. Generate one with `forgelab world generate`.")
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +239,7 @@ def render_worlds():
 
 
 def render_tasks():
-    st.title("Task Laboratory")
+    st.title("Tasks")
 
     validated_only = st.sidebar.checkbox("Show validated only", value=False)
 
@@ -277,7 +272,7 @@ def render_tasks():
         df = pd.DataFrame(rows)
         st.dataframe(df, use_container_width=True, hide_index=True)
     else:
-        st.info("No tasks generated yet.")
+        st.info("No tasks yet.")
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +281,7 @@ def render_tasks():
 
 
 def render_runs():
-    st.title("Agent Runs")
+    st.title("Runs")
 
     # Auto-refresh for running agents
     session = get_db()
@@ -296,7 +291,8 @@ def render_runs():
         session.close()
 
     if running_count > 0:
-        st.info(f"🔄 {running_count} run(s) currently executing.")
+        label = "run" if running_count == 1 else "runs"
+        st.info(f"🔄 {running_count} {label} running.")
         if st.button("Refresh status"):
             st.rerun()
 
@@ -319,7 +315,7 @@ def render_runs():
     st.subheader("Filters")
     col_f1, col_f2, col_f3, col_f4 = st.columns(4)
     with col_f1:
-        filter_agent = st.selectbox("Agent Type", ["All"] + agent_types, key="filter_agent")
+        filter_agent = st.selectbox("Agent", ["All"] + agent_types, key="filter_agent")
     with col_f2:
         filter_status = st.selectbox("Status", ["All"] + statuses, key="filter_status")
     with col_f3:
@@ -351,17 +347,17 @@ def render_runs():
 
     # Summary
     col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Total Runs", len(runs))
+    col1.metric("Runs", len(runs))
     col2.metric("Passed", sum(1 for r in runs if r.passed))
     col3.metric("Failed", sum(1 for r in runs if not r.passed and r.status == "failed"))
 
     # Export button
-    if st.button("Export as JSON"):
+    if st.button("Export JSON"):
         from forge.api.export import export_runs as do_export
 
         data = do_export(f"sqlite:///{DB_FULL_PATH}", format="json")
         st.download_button("Download JSON", data, file_name="forgelab_runs.json", mime="application/json")
-    if st.button("Export as CSV"):
+    if st.button("Export CSV"):
         from forge.api.export import export_runs as do_export
 
         data = do_export(f"sqlite:///{DB_FULL_PATH}", format="csv")
@@ -396,7 +392,7 @@ def render_runs():
 
                     if steps:
                         # Trajectory timeline chart
-                        if st.button(f"View trajectory timeline for {run.run_id}", key=f"traj_{run.run_id}"):
+                        if st.button("View timeline", key=f"traj_{run.run_id}"):
                             traj_rows = []
                             for step in steps:
                                 tool = step.get("tool_name", "unknown")
@@ -536,7 +532,7 @@ def render_runs():
             if run.status == "running":
                 dur_str = f"{run.duration_seconds:.1f}s" if run.duration_seconds is not None else "—"
                 st.info(f"🔄 **Running** — Step {run.step_count} | Duration: {dur_str}")
-                st.caption("This run is currently executing. Refresh to see updated progress.")
+                st.caption("Refresh to update progress.")
 
 
 # ---------------------------------------------------------------------------
@@ -546,10 +542,7 @@ def render_runs():
 
 def render_failure_analysis():
     st.title("Failure Analysis")
-    st.caption(
-        "ForgeLab distinguishes between agent failures, environment defects, "
-        "invalid tasks, verifier failures, and infrastructure issues."
-    )
+    st.caption("See whether failures came from the agent, task, verifier, or environment.")
 
     session = get_db()
     try:
@@ -621,7 +614,7 @@ def render_curriculum():
         session.close()
 
     if not records:
-        st.info("No curriculum data yet. Runs will update the curriculum automatically.")
+        st.info("No curriculum data yet. Run an agent to start.")
         return
 
     latest = records[0]
@@ -704,7 +697,7 @@ def render_experiments():
         df = pd.DataFrame(rows)
         st.dataframe(df, use_container_width=True, hide_index=True)
     else:
-        st.info("No experiments created yet.")
+        st.info("No experiments yet.")
 
 
 # ---------------------------------------------------------------------------

@@ -67,7 +67,7 @@ experiment_manager = ExperimentManager()
 
 app = FastAPI(
     title="ForgeLab",
-    description="Adaptive environment factory for autonomous software engineering agents.",
+    description="Generate coding tasks and evaluate agents.",
     version="0.1.0",
 )
 

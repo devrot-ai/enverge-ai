@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ForgeLab — Adaptive Environment Factory for AI Coding Agents</title>
+  <title>ForgeLab — Coding Agent Benchmarks</title>
   <style>
     *{margin:0;padding:0;box-sizing:border-box}
     body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0a0a0a;color:#e5e5e5;line-height:1.6}
@@ -58,7 +58,7 @@
     <div class="container">
       <div>
         <h1>ForgeLab</h1>
-        <p class="subtitle">Adaptive Environment Factory for AI Coding Agents</p>
+        <p class="subtitle">A test bench for coding agents</p>
       </div>
       <a class="github-btn" href="https://github.com/devrot-ai/enverge-ai" target="_blank">GitHub</a>
     </div>
@@ -66,8 +66,8 @@
 
   <div class="container">
     <section class="hero">
-      <h2>Test AI Agents Against Broken Code</h2>
-      <p>ForgeLab generates realistic broken code repositories, runs AI agents against them, independently verifies fixes, and adapts the curriculum based on results.</p>
+      <h2>Test agents on broken code</h2>
+      <p>Generate buggy repos, let agents try fixes, and verify the results.</p>
     </section>
 
     <div class="stats" id="stats">
@@ -91,7 +91,7 @@
 
     <div class="section">
       <div class="card">
-        <h3>Generate Broken Repo</h3>
+        <h3>Try a world</h3>
         <div class="grid-2">
           <div>
             <div class="form-group">
@@ -106,7 +106,7 @@
             </div>
           </div>
         </div>
-        <button id="generate-btn" onclick="generateWorld()">Generate World</button>
+        <button id="generate-btn" onclick="generateWorld()">Generate</button>
         <div id="generate-result" class="result" style="display:none"></div>
       </div>
     </div>
@@ -196,7 +196,7 @@
       const btn = document.getElementById('generate-btn');
       const result = document.getElementById('generate-result');
       btn.disabled = true;
-      btn.textContent = 'Generating...';
+      btn.textContent = 'Working...';
       try {
         const r = await fetch(API + '/api/v1/worlds/generate', {
           method: 'POST',
@@ -208,10 +208,10 @@
         result.textContent = JSON.stringify(data, null, 2);
       } catch(e) {
         result.style.display = 'block';
-        result.textContent = 'Error: ' + e.message;
+        result.textContent = 'Request failed. Try again.';
       }
       btn.disabled = false;
-      btn.textContent = 'Generate World';
+      btn.textContent = 'Generate';
     }
 
     load();
