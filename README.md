@@ -161,7 +161,7 @@ The demo includes an API browser and a world generator. Available endpoints:
 
 | Endpoint | Purpose |
 |---|---|
-| `/health` | Service status |
+| `/api/health` | Service status |
 | `/` | Landing page |
 | `/api/v1/templates` | List templates |
 | `/api/v1/mutations` | List mutations |
@@ -184,11 +184,24 @@ Environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `FORGELAB_DB` | `forgelab.db` | Database path |
+| `FORGELAB_DATABASE_URL` | `sqlite:///./forgelab.db` | Database connection URL |
 | `FORGELAB_PROVIDER` | `mock` | Agent provider (mock/openai) |
 | `FORGELAB_API_KEY` | | API key for LLM agents |
+| `FORGELAB_BASE_URL` | | Custom API base URL for compatible providers |
 | `FORGELAB_MODEL` | | Model identifier |
 | `FORGELAB_MAX_STEPS` | `50` | Max tool-call steps per run |
+| `FORGELAB_SANDBOX_IMAGE` | `forgelab/sandbox:python3.11` | Docker image used for isolated runs |
+| `FORGELAB_SANDBOX_MEMORY_LIMIT` | `512m` | Sandbox memory limit |
+| `FORGELAB_SANDBOX_CPU_LIMIT` | `1.0` | Sandbox CPU limit |
+| `FORGELAB_SANDBOX_TIMEOUT_SECONDS` | `300` | Sandbox execution timeout |
+| `FORGELAB_SANDBOX_NETWORK_DISABLED` | `true` | Disable sandbox network access |
+| `FORGELAB_SANDBOX_PROCESS_LIMIT` | `100` | Maximum sandbox processes |
+| `FORGELAB_LOG_LEVEL` | `INFO` | Application log level |
+| `FORGELAB_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated CORS origins for the demo API |
+| `FORGELAB_DEMO_GENERATION_LIMIT` | `10` | World generations allowed per client per rate window |
+| `FORGELAB_DEMO_RATE_WINDOW_SECONDS` | `60` | Demo generation quota window in seconds |
+
+Demo API rate limits are held in process memory, so they are not shared across serverless instances. Use an edge or shared-store rate limiter for a deployment that needs a global quota.
 
 ## Testing
 
