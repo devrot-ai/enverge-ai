@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgelab"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A benchmark platform for coding agents"
 readme = "README.md"
 license = "MIT"
@@ -49,6 +49,9 @@ Repository = "https://github.com/forgelab/forgelab"
 
 [tool.setuptools.packages.find]
 include = ["forge*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "forge._version.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -18,6 +18,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from forge import __version__
+
 logger = logging.getLogger(__name__)
 
 # Vercel environment setup
@@ -27,7 +29,7 @@ os.environ.setdefault("FORGELAB_ENV", "vercel")
 app = FastAPI(
     title="ForgeLab",
     description="Adaptive environment factory for autonomous software engineering agents.",
-    version="0.9.0",
+    version=__version__,
 )
 
 
@@ -106,7 +108,7 @@ async def health():
     """Health check endpoint."""
     return {
         "status": "ok",
-        "version": "0.9.0",
+        "version": __version__,
         "environment": os.environ.get("FORGELAB_ENV", "unknown"),
     }
 
@@ -137,7 +139,7 @@ async def root_info():
     """Root API info endpoint."""
     return {
         "name": "ForgeLab",
-        "version": "0.9.0",
+        "version": __version__,
         "description": "Adaptive environment factory for autonomous software engineering agents.",
         "docs": "/docs",
         "health": "/api/health",

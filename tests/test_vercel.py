@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 import api.index as api_index
 import forge.world_factory.generator as world_generator
 from api.index import app
+from forge import __version__
 
 client = TestClient(app)
 
@@ -33,7 +34,7 @@ def test_health():
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "ok"
-    assert data["version"] == "0.9.0"
+    assert data["version"] == __version__
 
 
 def test_root():
@@ -42,7 +43,7 @@ def test_root():
     assert resp.status_code == 200
     data = resp.json()
     assert data["name"] == "ForgeLab"
-    assert data["version"] == "0.9.0"
+    assert data["version"] == __version__
 
 
 def test_templates():
@@ -125,6 +126,7 @@ def test_openapi():
     assert resp.status_code == 200
     data = resp.json()
     assert "paths" in data
+    assert data["info"]["version"] == __version__
 
 
 def test_cors_preflight():

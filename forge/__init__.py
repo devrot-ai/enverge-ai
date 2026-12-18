@@ -7,7 +7,8 @@ failures, and uses verified outcomes to improve future task generation.
 https://github.com/forgelab-llm/forgelab
 """
 
-__version__ = "0.1.0"
+from forge._version import __version__
+
 __author__ = "ForgeLab Contributors"
 __license__ = "MIT"
 

@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 
+from forge import __version__
 from forge.agents.mock_agent import MockAgent
 from forge.core.schemas import (
     AgentConfig,
@@ -68,7 +69,7 @@ experiment_manager = ExperimentManager()
 app = FastAPI(
     title="ForgeLab",
     description="Generate coding tasks and evaluate agents.",
-    version="0.1.0",
+    version=__version__,
 )
 
 
@@ -79,7 +80,7 @@ app = FastAPI(
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "0.1.0"}
+    return {"status": "ok", "version": __version__}
 
 
 # ---------------------------------------------------------------------------
