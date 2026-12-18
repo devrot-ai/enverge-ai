@@ -103,6 +103,14 @@ def test_benchmark():
     data = resp.json()
     assert data["templates"] == 14
     assert data["mutations"] == 37
+    assert "tests" not in data
+
+
+def test_landing_page_links_to_project_repository():
+    """Keep the demo's source link pointed at ForgeLab."""
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert 'href="https://github.com/forgelab-llm/forgelab"' in resp.text
 
 
 def test_api_docs():

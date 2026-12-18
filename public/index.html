@@ -119,7 +119,7 @@
     </div>
 
     <footer>
-      <p>Built with FastAPI &amp; Python &bull; <a href="https://github.com/devrot-ai/enverge-ai">Source Code</a></p>
+      <p>Built with FastAPI &amp; Python &bull; <a href="https://github.com/forgelab-llm/forgelab">Source Code</a></p>
     </footer>
   </div>
 
@@ -139,7 +139,6 @@
           <div class="stat-card"><div class="stat-value">${bench.templates||'-'}</div><div class="stat-label">Templates</div></div>
           <div class="stat-card"><div class="stat-value">${bench.mutations||'-'}</div><div class="stat-label">Mutations</div></div>
           <div class="stat-card"><div class="stat-value">${bench.agents||'-'}</div><div class="stat-label">Agents</div></div>
-          <div class="stat-card"><div class="stat-value">${bench.tests||'-'}</div><div class="stat-label">Tests</div></div>
           <div class="stat-card"><div class="stat-online"><div class="dot ${health?.status==='ok'?'dot-green':'dot-red'}"></div><span>${health?.status==='ok'?'API Online':'API Offline'}</span></div></div>
         `;
       } catch(e) {

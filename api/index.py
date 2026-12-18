@@ -413,7 +413,6 @@ async def benchmark_info():
         "templates": 14,
         "mutations": 37,
         "agents": 6,
-        "tests": 657,
         "description": "ForgeLab benchmark suite with 14 templates and 37 mutations.",
     }
 
