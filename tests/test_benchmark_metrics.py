@@ -18,6 +18,7 @@ from forge.core.schemas import (
 from forge.evaluation.metrics import compute_metrics_summary, proportion_confidence_interval
 from forge.experiments.manager import ExperimentConfig, ExperimentManager
 from forge.experiments.runner import ExperimentRunner
+from forge.experiments.statistics import StatisticalAnalyzer
 
 
 def _run_result(
@@ -60,6 +61,17 @@ def test_proportion_confidence_interval_handles_empty_and_boundary_samples():
     assert empty["upper_bound"] is None
     assert all_passed["lower_bound"] < 1.0
     assert all_passed["upper_bound"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("group_a", "group_b"),
+    [([], [1.0, 2.0]), ([1.0], [1.0, 2.0]), ([1.0, 2.0], []), ([1.0, 2.0], [1.0])],
+)
+def test_effect_size_rejects_groups_with_fewer_than_two_samples(group_a, group_b):
+    result = StatisticalAnalyzer().effect_size(group_a, group_b)
+
+    assert result.test_name == "cohens_d"
+    assert result.details == {"error": "Each group needs at least 2 samples"}
 
 
 def test_metrics_summary_reports_latency_tokens_and_observed_cost():

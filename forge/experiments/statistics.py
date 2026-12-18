@@ -97,6 +97,12 @@ class StatisticalAnalyzer:
         Returns:
             StatisticalResult with effect size and interpretation.
         """
+        if len(group_a) < 2 or len(group_b) < 2:
+            return StatisticalResult(
+                test_name="cohens_d",
+                details={"error": "Each group needs at least 2 samples"},
+            )
+
         mean_a = sum(group_a) / len(group_a)
         mean_b = sum(group_b) / len(group_b)
 
