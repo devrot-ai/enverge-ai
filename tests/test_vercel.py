@@ -6,6 +6,10 @@ Run: python -m pytest tests/test_vercel.py -v
 
 import os
 import sys
+import tempfile
+from collections import OrderedDict
+from pathlib import Path
+from types import SimpleNamespace
 
 # Fix Windows console encoding
 if sys.platform == "win32":
@@ -16,6 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient
 
+import api.index as api_index
+import forge.world_factory.generator as world_generator
 from api.index import app
 
 client = TestClient(app)
@@ -122,9 +128,113 @@ def test_openapi():
 
 
 def test_cors_preflight():
-    """Test that OPTIONS returns a valid response"""
-    resp = client.options("/api/health", headers={"origin": "http://localhost"})
-    assert resp.status_code in (200, 204, 405)
+    """Allow the configured local frontend origin."""
+    resp = client.options(
+        "/api/health",
+        headers={
+            "origin": "http://localhost:3000",
+            "access-control-request-method": "POST",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_cors_rejects_unconfigured_origin():
+    """Do not reflect arbitrary origins in CORS responses."""
+    resp = client.options(
+        "/api/health",
+        headers={
+            "origin": "https://attacker.example",
+            "access-control-request-method": "POST",
+        },
+    )
+    assert "access-control-allow-origin" not in resp.headers
+
+
+def _use_fake_world_generator(monkeypatch, output_dir: Path):
+    generated_directories = []
+
+    class FakeWorldGenerator:
+        def __init__(self, output_dir: str):
+            self.output_dir = Path(output_dir)
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            generated_directories.append(self.output_dir)
+
+        def generate(self, template_name: str, mutation_id: str, seed: int):
+            return SimpleNamespace(
+                world_id=f"world-{seed}-{template_name}-{mutation_id}",
+                template_name=template_name,
+                mutation_id=mutation_id,
+                seed=seed,
+                metadata={},
+            )
+
+    monkeypatch.setattr(world_generator, "WorldGenerator", FakeWorldGenerator)
+    real_temp_directory = tempfile.TemporaryDirectory
+
+    def tracked_temp_directory(*args, **kwargs):
+        kwargs["dir"] = output_dir.parent
+        return real_temp_directory(*args, **kwargs)
+
+    monkeypatch.setattr(api_index.tempfile, "TemporaryDirectory", tracked_temp_directory)
+    return generated_directories
+
+
+def test_generate_world_rejects_unknown_template():
+    """Reject unsupported templates before starting world generation."""
+    resp = client.post(
+        "/api/v1/worlds/generate",
+        json={"template_name": "not_a_template", "mutation_id": "pagination_boundary"},
+    )
+    assert resp.status_code == 400
+
+
+def test_generate_world_rejects_incompatible_mutation():
+    """Only permit mutations listed for the selected template."""
+    resp = client.post(
+        "/api/v1/worlds/generate",
+        json={"template_name": "task_manager_api", "mutation_id": "sql_injection"},
+    )
+    assert resp.status_code == 400
+
+
+def test_generate_world_request_fields_are_bounded():
+    """Reject oversized selector fields before world generation."""
+    resp = client.post(
+        "/api/v1/worlds/generate",
+        json={"template_name": "x" * 65, "mutation_id": "pagination_boundary"},
+    )
+    assert resp.status_code == 422
+
+
+def test_generate_world_is_rate_limited(monkeypatch, tmp_path):
+    """Return 429 with Retry-After after the per-client generation quota."""
+    monkeypatch.setattr(api_index, "GENERATION_RATE_LIMIT", 1, raising=False)
+    monkeypatch.setattr(api_index, "_generation_buckets", OrderedDict(), raising=False)
+    _use_fake_world_generator(monkeypatch, tmp_path / "world")
+
+    payload = {"template_name": "task_manager_api", "mutation_id": "pagination_boundary"}
+    first = client.post("/api/v1/worlds/generate", json=payload)
+    second = client.post("/api/v1/worlds/generate", json=payload)
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert int(second.headers["retry-after"]) > 0
+
+
+def test_generate_world_removes_temporary_repository(monkeypatch, tmp_path):
+    """Delete generated repository files once the response is constructed."""
+    generated = _use_fake_world_generator(monkeypatch, tmp_path / "legacy-world")
+
+    resp = client.post(
+        "/api/v1/worlds/generate",
+        json={"template_name": "task_manager_api", "mutation_id": "pagination_boundary"},
+    )
+
+    assert resp.status_code == 200
+    assert generated
+    assert all(not directory.exists() for directory in generated)
 
 
 def test_mutations_filtered_by_template():

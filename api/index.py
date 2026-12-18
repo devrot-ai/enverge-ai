@@ -4,16 +4,21 @@ This is a lightweight FastAPI app that runs on Vercel's serverless Python runtim
 It imports forge modules lazily to avoid cold-start failures.
 """
 
+import logging
 import os
+import secrets
 import tempfile
-import uuid
+import time
+from collections import OrderedDict, deque
 from pathlib import Path
-from typing import Any
+from threading import Lock
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 # Vercel environment setup
 os.environ.setdefault("FORGELAB_DATABASE_URL", "sqlite:///tmp/forgelab.db")
@@ -25,23 +30,75 @@ app = FastAPI(
     version="0.9.0",
 )
 
-# Allow the Next.js frontend to call the API
+
+def _positive_int_from_env(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, str(default))))
+    except ValueError:
+        return default
+
+
+_configured_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.environ.get(
+        "FORGELAB_ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    ).split(",")
+    if origin.strip()
+]
+if "*" in _configured_origins:
+    raise ValueError("FORGELAB_ALLOWED_ORIGINS must list explicit origins, not '*'")
+ALLOWED_ORIGINS = _configured_origins or ["http://localhost:3000", "http://127.0.0.1:3000"]
+
+GENERATION_RATE_LIMIT = _positive_int_from_env("FORGELAB_DEMO_GENERATION_LIMIT", 10)
+GENERATION_RATE_WINDOW_SECONDS = _positive_int_from_env("FORGELAB_DEMO_RATE_WINDOW_SECONDS", 60)
+_MAX_RATE_LIMIT_CLIENTS = 2048
+_generation_buckets: OrderedDict[str, deque[float]] = OrderedDict()
+_generation_rate_lock = Lock()
+
+
+# Only allow the configured frontend origins; same-origin requests need no CORS entry.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 
 class WorldGenerateRequest(BaseModel):
-    template_name: str = "task_manager_api"
-    mutation_id: str | None = None
+    template_name: str = Field(default="task_manager_api", min_length=1, max_length=64)
+    mutation_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class TaskGenerateRequest(BaseModel):
-    world_id: str
+    world_id: str = Field(min_length=1, max_length=160)
+
+
+def enforce_generation_rate_limit(request: Request) -> None:
+    """Apply a per-client, per-process quota to expensive world generation."""
+    client_key = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    with _generation_rate_lock:
+        bucket = _generation_buckets.get(client_key)
+        if bucket is None:
+            bucket = deque()
+            _generation_buckets[client_key] = bucket
+        while bucket and now - bucket[0] >= GENERATION_RATE_WINDOW_SECONDS:
+            bucket.popleft()
+        if len(bucket) >= GENERATION_RATE_LIMIT:
+            retry_after = max(1, int(GENERATION_RATE_WINDOW_SECONDS - (now - bucket[0])))
+            _generation_buckets.move_to_end(client_key)
+            raise HTTPException(
+                status_code=429,
+                detail="World generation quota exceeded; retry later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        bucket.append(now)
+        _generation_buckets.move_to_end(client_key)
+        while len(_generation_buckets) > _MAX_RATE_LIMIT_CLIENTS:
+            _generation_buckets.popitem(last=False)
 
 
 @app.get("/api/health")
@@ -94,8 +151,9 @@ async def list_templates_endpoint():
         from forge.world_factory.templates import list_templates
         templates = list_templates()
         return {"templates": templates}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Could not list templates")
+        raise HTTPException(status_code=500, detail="Could not list templates")
 
 
 @app.get("/api/v1/mutations")
@@ -120,8 +178,9 @@ async def list_mutations_endpoint(template_name: str | None = None):
                     "difficulty": m.get("difficulty", 1),
                 })
         return {"mutations": mutations}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Could not list mutations")
+        raise HTTPException(status_code=500, detail="Could not list mutations")
 
 
 # Mapping of templates to their compatible mutations for auto-selection
@@ -143,11 +202,7 @@ TEMPLATE_MUTATIONS = {
 }
 
 
-# In-memory cache of recently generated worlds (per warm serverless instance)
-_generated_worlds: dict[str, Any] = {}
-
-
-@app.post("/api/v1/worlds/generate")
+@app.post("/api/v1/worlds/generate", dependencies=[Depends(enforce_generation_rate_limit)])
 async def generate_world(req: WorldGenerateRequest):
     """Generate a new world from a template with a bug mutation.
 
@@ -163,17 +218,25 @@ async def generate_world(req: WorldGenerateRequest):
 
         template_name = req.template_name
         mutation_id = req.mutation_id
+        compatible_mutations = TEMPLATE_MUTATIONS.get(template_name)
+        if compatible_mutations is None:
+            raise HTTPException(status_code=400, detail=f"Unknown template: {template_name}")
 
         # Auto-select a mutation if not provided
         if not mutation_id:
-            compatible = TEMPLATE_MUTATIONS.get(template_name, [])
-            if compatible:
-                mutation_id = compatible[0]
+            if compatible_mutations:
+                mutation_id = compatible_mutations[0]
             else:
                 raise HTTPException(
                     status_code=400,
                     detail=f"No mutation available for template: {template_name}",
                 )
+
+        if mutation_id not in compatible_mutations:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Mutation '{mutation_id}' is not supported for template '{template_name}'",
+            )
 
         # Verify mutation exists
         mutation = get_mutation(mutation_id)
@@ -183,13 +246,14 @@ async def generate_world(req: WorldGenerateRequest):
                 detail=f"Unknown mutation: {mutation_id}",
             )
 
-        world_gen = WorldGenerator(output_dir=tempfile.mkdtemp())
-        spec = world_gen.generate(
-            template_name=template_name,
-            mutation_id=mutation_id,
-            seed=int(uuid.uuid4().node) % 10000,
-        )
-        _generated_worlds[spec.world_id] = spec
+        seed = secrets.randbelow(2**32)
+        with tempfile.TemporaryDirectory(prefix="forgelab-demo-world-") as output_dir:
+            world_gen = WorldGenerator(output_dir=output_dir)
+            spec = world_gen.generate(
+                template_name=template_name,
+                mutation_id=mutation_id,
+                seed=seed,
+            )
 
         return {
             "world_id": spec.world_id,
@@ -201,8 +265,9 @@ async def generate_world(req: WorldGenerateRequest):
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("World generation failed")
+        raise HTTPException(status_code=500, detail="World generation failed")
 
 
 @app.post("/api/v1/tasks/generate")
@@ -218,22 +283,21 @@ async def generate_task(req: TaskGenerateRequest):
         from forge.core.schemas import WorldSpec
         from forge.task_factory.generator import TaskGenerator
 
-        world_spec = _generated_worlds.get(req.world_id)
-        if world_spec is None:
-            # Reconstruct WorldSpec from canonical world_id: world-{seed}-{template}-{mutation}
-            parts = req.world_id.split("-", 3)
-            if len(parts) == 4 and parts[0] == "world":
-                seed_val = int(parts[1]) if parts[1].isdigit() else 0
-                world_spec = WorldSpec(
-                    world_id=req.world_id,
-                    world_type="python_repo",
-                    template_name=parts[2],
-                    template_version="1.0.0",
-                    mutation_id=parts[3],
-                    seed=seed_val,
-                )
-            else:
-                raise HTTPException(status_code=404, detail=f"World not found: {req.world_id}")
+        # Reconstruct from the canonical ID; serverless instances do not share memory.
+        parts = req.world_id.split("-", 3)
+        if len(parts) != 4 or parts[0] != "world" or not parts[1].isdigit():
+            raise HTTPException(status_code=404, detail="World not found")
+        template_name, mutation_id = parts[2], parts[3]
+        if mutation_id not in TEMPLATE_MUTATIONS.get(template_name, []):
+            raise HTTPException(status_code=404, detail="World not found")
+        world_spec = WorldSpec(
+            world_id=req.world_id,
+            world_type="python_repo",
+            template_name=template_name,
+            template_version="1.0.0",
+            mutation_id=mutation_id,
+            seed=int(parts[1]),
+        )
 
         task_gen = TaskGenerator()
         task_spec = task_gen.generate_from_world(world_spec)
@@ -247,8 +311,9 @@ async def generate_task(req: TaskGenerateRequest):
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("Task generation failed")
+        raise HTTPException(status_code=500, detail="Task generation failed")
 
 
 @app.get("/api/v1/experiments")
@@ -298,7 +363,8 @@ async def api_docs():
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):
     """Catch-all for unhandled exceptions."""
+    logger.exception("Unhandled Vercel API exception", exc_info=exc)
     return JSONResponse(
         status_code=500,
-        content={"error": "Internal server error", "detail": str(exc)},
+        content={"error": "Internal server error"},
     )

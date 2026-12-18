@@ -53,6 +53,10 @@ docker build -f Dockerfile.sandbox -t forgelab/sandbox:python3.11 .
 
 Set `FORGELAB_SANDBOX_IMAGE` if you use a different image tag. CPU, memory, process, network, and timeout limits are configurable in `configs/default.yaml` or through the corresponding `FORGELAB_SANDBOX_*` environment variables.
 
+## Public demo API
+
+The world-generation endpoint accepts only supported template/mutation pairs, limits each client to 10 generations per 60 seconds by default, and removes generated repository files after returning the world metadata. Configure `FORGELAB_DEMO_GENERATION_LIMIT` and `FORGELAB_DEMO_RATE_WINDOW_SECONDS` to adjust the per-process quota, and set `FORGELAB_ALLOWED_ORIGINS` to a comma-separated list of exact frontend origins (wildcards are rejected). The default origins are local development addresses; same-origin production deployments do not need a CORS entry. Because serverless instances do not share in-memory rate-limit state, configure a platform-level quota as well when you need an aggregate deployment-wide limit.
+
 ## Architecture
 
 ![ForgeLab Architecture](docs/images/architecture.svg)
