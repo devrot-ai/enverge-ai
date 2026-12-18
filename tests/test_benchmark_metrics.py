@@ -74,6 +74,17 @@ def test_effect_size_rejects_groups_with_fewer_than_two_samples(group_a, group_b
     assert result.details == {"error": "Each group needs at least 2 samples"}
 
 
+@pytest.mark.parametrize(
+    ("group_a", "group_b"),
+    [([1.0, 1.0], [1.0, 1.0]), ([1.0, 1.0], [2.0, 2.0])],
+)
+def test_effect_size_rejects_zero_pooled_variance(group_a, group_b):
+    result = StatisticalAnalyzer().effect_size(group_a, group_b)
+
+    assert result.test_name == "cohens_d"
+    assert result.details == {"error": "Pooled standard deviation must be greater than zero"}
+
+
 def test_metrics_summary_reports_latency_tokens_and_observed_cost():
     results = [
         _run_result("run-1", True, 1.0, prompt_tokens=10, completion_tokens=5, cost_usd=0.02),

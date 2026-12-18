@@ -114,7 +114,13 @@ class StatisticalAnalyzer:
 
         # Pooled standard deviation
         pooled_var = ((n_a - 1) * var_a + (n_b - 1) * var_b) / (n_a + n_b - 2)
-        pooled_std = math.sqrt(pooled_var) if pooled_var > 0 else 1.0
+        if pooled_var <= 0:
+            return StatisticalResult(
+                test_name="cohens_d",
+                details={"error": "Pooled standard deviation must be greater than zero"},
+            )
+
+        pooled_std = math.sqrt(pooled_var)
 
         d = (mean_a - mean_b) / pooled_std
 

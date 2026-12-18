@@ -355,7 +355,7 @@ class TestStatisticalAnalyzer:
         from forge.experiments.statistics import StatisticalAnalyzer
 
         analyzer = StatisticalAnalyzer()
-        result = analyzer.effect_size([1.0, 1.0, 1.0], [5.0, 5.0, 5.0])
+        result = analyzer.effect_size([1.0, 2.0, 3.0], [5.0, 6.0, 7.0])
 
         assert result.test_name == "cohens_d"
         assert abs(result.statistic) > 1.0  # Large effect
