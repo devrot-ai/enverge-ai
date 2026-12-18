@@ -225,6 +225,60 @@ def test_generate_world_is_rate_limited(monkeypatch, tmp_path):
     assert int(second.headers["retry-after"]) > 0
 
 
+def test_generate_world_uses_shared_rate_limit_across_instances(monkeypatch, tmp_path):
+    """Keep the quota shared even when a serverless instance has no local history."""
+
+    class SharedQuota:
+        def __init__(self):
+            self.calls = 0
+            self.keys = []
+
+        def eval(self, script, key_count, key, window_ms, limit, member):
+            self.calls += 1
+            self.keys.append(key)
+            return [1, 0] if self.calls == 1 else [0, 5]
+
+    shared_quota = SharedQuota()
+    monkeypatch.setenv("FORGELAB_DEMO_REDIS_URL", "redis://example.invalid:6379/0")
+    monkeypatch.setattr(api_index, "_get_generation_redis_client", lambda: shared_quota, raising=False)
+    monkeypatch.setattr(api_index, "GENERATION_RATE_LIMIT", 1, raising=False)
+    monkeypatch.setattr(api_index, "_generation_buckets", OrderedDict(), raising=False)
+    _use_fake_world_generator(monkeypatch, tmp_path / "world")
+
+    payload = {"template_name": "task_manager_api", "mutation_id": "pagination_boundary"}
+    first = client.post("/api/v1/worlds/generate", json=payload)
+    monkeypatch.setattr(api_index, "_generation_buckets", OrderedDict(), raising=False)
+    second = client.post("/api/v1/worlds/generate", json=payload)
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert second.headers["retry-after"] == "5"
+    assert shared_quota.calls == 2
+    assert shared_quota.keys[0] == shared_quota.keys[1]
+    assert "testclient" not in shared_quota.keys[0]
+
+
+def test_generate_world_fails_closed_when_shared_rate_limit_is_unavailable(monkeypatch, tmp_path):
+    """Do not run costly generation when a configured shared quota store is unavailable."""
+
+    class UnavailableQuota:
+        def eval(self, *args):
+            raise ConnectionError("backend unavailable")
+
+    monkeypatch.setenv("FORGELAB_DEMO_REDIS_URL", "redis://example.invalid:6379/0")
+    monkeypatch.setattr(api_index, "_get_generation_redis_client", lambda: UnavailableQuota(), raising=False)
+    generated = _use_fake_world_generator(monkeypatch, tmp_path / "world")
+
+    response = client.post(
+        "/api/v1/worlds/generate",
+        json={"template_name": "task_manager_api", "mutation_id": "pagination_boundary"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Generation quota service unavailable"
+    assert not generated
+
+
 def test_generate_world_removes_temporary_repository(monkeypatch, tmp_path):
     """Delete generated repository files once the response is constructed."""
     generated = _use_fake_world_generator(monkeypatch, tmp_path / "legacy-world")

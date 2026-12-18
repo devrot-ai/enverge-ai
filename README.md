@@ -200,8 +200,9 @@ Environment variables:
 | `FORGELAB_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated CORS origins for the demo API |
 | `FORGELAB_DEMO_GENERATION_LIMIT` | `10` | World generations allowed per client per rate window |
 | `FORGELAB_DEMO_RATE_WINDOW_SECONDS` | `60` | Demo generation quota window in seconds |
+| `FORGELAB_DEMO_REDIS_URL` | | Optional Redis URL for a quota shared across serverless instances |
 
-Demo API rate limits are held in process memory, so they are not shared across serverless instances. Use an edge or shared-store rate limiter for a deployment that needs a global quota.
+Without Redis, demo quotas remain process-local. Configure a shared Redis service for a global quota; requests fail closed with `503` if that configured service is unavailable. Keep its URL in deployment secrets.
 
 ## Testing
 

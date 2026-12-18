@@ -114,6 +114,13 @@ Trajectories record all agent interactions but exclude:
 
 ## Infrastructure Security
 
+### Public Demo Quotas
+
+- Set `FORGELAB_DEMO_REDIS_URL` to a shared Redis service when deploying multiple serverless instances.
+- Redis quotas use an atomic sliding window and hashed client identifiers; no raw client address is stored in the key.
+- When Redis is configured but unavailable, world generation is rejected with `503` rather than bypassing the quota.
+- Without Redis, the demo limiter is process-local and does not provide a deployment-wide quota.
+
 ### Interrupted Runs
 
 - Cleanup handlers ensure containers are stopped and temporary files are deleted.

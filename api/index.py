@@ -4,6 +4,7 @@ This is a lightweight FastAPI app that runs on Vercel's serverless Python runtim
 It imports forge modules lazily to avoid cold-start failures.
 """
 
+import hashlib
 import logging
 import os
 import secrets
@@ -57,6 +58,25 @@ GENERATION_RATE_WINDOW_SECONDS = _positive_int_from_env("FORGELAB_DEMO_RATE_WIND
 _MAX_RATE_LIMIT_CLIENTS = 2048
 _generation_buckets: OrderedDict[str, deque[float]] = OrderedDict()
 _generation_rate_lock = Lock()
+_generation_redis_client = None
+_generation_redis_url = None
+
+_GENERATION_RATE_LIMIT_SCRIPT = """
+local now_parts = redis.call("TIME")
+local now = tonumber(now_parts[1]) * 1000 + math.floor(tonumber(now_parts[2]) / 1000)
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", now - window)
+local count = redis.call("ZCARD", KEYS[1])
+if count >= limit then
+    local first = redis.call("ZRANGE", KEYS[1], 0, 0, "WITHSCORES")
+    local retry = window - (now - tonumber(first[2]))
+    return {0, math.max(1, math.ceil(retry / 1000))}
+end
+redis.call("ZADD", KEYS[1], now, ARGV[3])
+redis.call("PEXPIRE", KEYS[1], window)
+return {1, 0}
+"""
 
 
 # Only allow the configured frontend origins; same-origin requests need no CORS entry.
@@ -78,9 +98,61 @@ class TaskGenerateRequest(BaseModel):
     world_id: str = Field(min_length=1, max_length=160)
 
 
+def _get_generation_redis_client():
+    """Create a Redis client only when a shared demo quota store is configured."""
+    global _generation_redis_client, _generation_redis_url
+
+    redis_url = os.environ.get("FORGELAB_DEMO_REDIS_URL", "").strip()
+    if not redis_url:
+        return None
+    if redis_url != _generation_redis_url:
+        from redis import Redis
+
+        _generation_redis_client = Redis.from_url(
+            redis_url,
+            socket_connect_timeout=1,
+            socket_timeout=1,
+        )
+        _generation_redis_url = redis_url
+    return _generation_redis_client
+
+
 def enforce_generation_rate_limit(request: Request) -> None:
-    """Apply a per-client, per-process quota to expensive world generation."""
+    """Apply a shared quota when configured, otherwise use a per-process quota."""
     client_key = request.client.host if request.client else "unknown"
+    try:
+        redis_client = _get_generation_redis_client()
+        if redis_client is not None:
+            hashed_client = hashlib.sha256(client_key.encode("utf-8")).hexdigest()
+            quota_key = f"forgelab:demo:generation:{hashed_client}"
+            result = redis_client.eval(
+                _GENERATION_RATE_LIMIT_SCRIPT,
+                1,
+                quota_key,
+                GENERATION_RATE_WINDOW_SECONDS * 1000,
+                GENERATION_RATE_LIMIT,
+                secrets.token_hex(16),
+            )
+            allowed, retry_after = int(result[0]), int(result[1])
+            if allowed not in (0, 1):
+                raise ValueError("Invalid shared quota response")
+            if not allowed:
+                raise HTTPException(
+                    status_code=429,
+                    detail="World generation quota exceeded; retry later.",
+                    headers={"Retry-After": str(max(1, retry_after))},
+                )
+            return
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Shared demo rate limiter is unavailable (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Generation quota service unavailable",
+            headers={"Retry-After": "5"},
+        ) from exc
+
     now = time.monotonic()
     with _generation_rate_lock:
         bucket = _generation_buckets.get(client_key)
