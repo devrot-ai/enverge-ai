@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from forge.core.schemas import CurriculumStrategy, RunResult
+from forge.evaluation.metrics import compute_metrics_summary, proportion_confidence_interval
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class ExperimentConfig:
         validation_enabled: Whether independent validation is used.
         task_source: Where tasks come from ("seeded", "generated", "heldout").
         max_runs: Maximum number of runs in this experiment.
+        repetitions_per_task: Number of independent attempts per task.
         seed: Random seed for reproducibility.
         metadata: Additional configuration.
     """
@@ -59,12 +61,17 @@ class ExperimentConfig:
     max_runs: int = 20
     seed: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    repetitions_per_task: int = 1
 
     def __post_init__(self):
         if self.experiment_id is None:
             self.experiment_id = generate_id("exp-")
         if isinstance(self.curriculum_strategy, str):
             self.curriculum_strategy = CurriculumStrategy(self.curriculum_strategy)
+        if not isinstance(self.repetitions_per_task, int) or isinstance(self.repetitions_per_task, bool):
+            raise ValueError("repetitions_per_task must be an integer")
+        if self.repetitions_per_task < 1:
+            raise ValueError("repetitions_per_task must be at least 1")
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +208,24 @@ class ExperimentManager:
                 "experiment_id": experiment_id,
                 "name": config.name if config else "unknown",
                 "total_runs": 0,
+                "agent_type": config.agent_type if config else "unknown",
+                "agent_model": config.agent_model if config else None,
+                "task_source": config.task_source if config else "unknown",
+                "experiment_seed": config.seed if config else None,
+                "repetitions_per_task": config.repetitions_per_task if config else 1,
+                "success_rate_confidence_interval": proportion_confidence_interval(0, 0),
+                "median_duration_seconds": 0.0,
+                "p95_duration_seconds": 0.0,
+                "token_usage_runs": 0,
+                "total_prompt_tokens": 0,
+                "total_completion_tokens": 0,
+                "total_tokens": 0,
+                "average_prompt_tokens": 0.0,
+                "average_completion_tokens": 0.0,
+                "average_total_tokens": 0.0,
+                "cost_observations": 0,
+                "total_cost_usd": None,
+                "average_cost_usd": None,
                 "message": "No runs yet",
             }
 
@@ -223,22 +248,42 @@ class ExperimentManager:
         # Step count stats
         step_counts = [r.result.step_count for r in runs if r.result and r.result.step_count > 0]
         avg_steps = sum(step_counts) / len(step_counts) if step_counts else 0
+        run_results = [run.result for run in runs if run.result]
+        resource_metrics = compute_metrics_summary(run_results)
 
         return {
             "experiment_id": experiment_id,
             "name": config.name if config else "unknown",
             "hypothesis": config.hypothesis if config else "",
             "strategy": config.curriculum_strategy.value if config else "unknown",
+            "agent_type": config.agent_type if config else "unknown",
+            "agent_model": config.agent_model if config else None,
+            "task_source": config.task_source if config else "unknown",
+            "experiment_seed": config.seed if config else None,
+            "repetitions_per_task": config.repetitions_per_task if config else 1,
             "total_runs": total,
             "completed_runs": completed,
             "passed_runs": passed,
             "failed_runs": failed,
             "success_rate": passed / total if total > 0 else 0.0,
+            "success_rate_confidence_interval": proportion_confidence_interval(passed, total),
             "completion_rate": completed / total if total > 0 else 0.0,
             "failure_breakdown": failure_counts,
             "avg_duration_seconds": round(avg_duration, 2),
+            "median_duration_seconds": resource_metrics["median_duration_seconds"],
+            "p95_duration_seconds": resource_metrics["p95_duration_seconds"],
             "avg_steps": round(avg_steps, 1),
             "validation_enabled": config.validation_enabled if config else True,
+            "token_usage_runs": resource_metrics["token_usage_runs"],
+            "total_prompt_tokens": resource_metrics["total_prompt_tokens"],
+            "total_completion_tokens": resource_metrics["total_completion_tokens"],
+            "total_tokens": resource_metrics["total_tokens"],
+            "average_prompt_tokens": resource_metrics["average_prompt_tokens"],
+            "average_completion_tokens": resource_metrics["average_completion_tokens"],
+            "average_total_tokens": resource_metrics["average_total_tokens"],
+            "cost_observations": resource_metrics["cost_observations"],
+            "total_cost_usd": resource_metrics["total_cost_usd"],
+            "average_cost_usd": resource_metrics["average_cost_usd"],
         }
 
     def compare(self, experiment_ids: list[str], metric: str = "success_rate") -> dict[str, Any]:
@@ -317,9 +362,12 @@ class ExperimentManager:
                 "description": config.description,
                 "hypothesis": config.hypothesis,
                 "agent_type": config.agent_type,
+                "agent_model": config.agent_model,
                 "curriculum_strategy": config.curriculum_strategy.value,
                 "validation_enabled": config.validation_enabled,
+                "task_source": config.task_source,
                 "max_runs": config.max_runs,
+                "repetitions_per_task": config.repetitions_per_task,
                 "seed": config.seed,
             },
             "metrics": metrics,

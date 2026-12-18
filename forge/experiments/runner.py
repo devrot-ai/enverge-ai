@@ -76,23 +76,47 @@ class ExperimentRunner:
         exp_id = self.manager.create_experiment(config)
         started_at = datetime.utcnow().isoformat()
 
+        run_count = 0
         for task_id in task_ids:
-            run_result = self._run_single_task(
-                task_id=task_id,
-                agent_type=agent_type,
-                agent_factory=agent_factory,
-                orchestrator_run=orchestrator_run,
-            )
+            for repetition in range(config.repetitions_per_task):
+                if run_count >= config.max_runs:
+                    break
+                run_count += 1
+                run_started_at = datetime.utcnow().isoformat()
+                run_result = self._run_single_task(
+                    task_id=task_id,
+                    agent_type=agent_type,
+                    agent_factory=agent_factory,
+                    orchestrator_run=orchestrator_run,
+                )
+                if run_result is not None:
+                    if run_result.metadata is None:
+                        run_result.metadata = {}
+                    run_result.metadata.update(
+                        {
+                            "experiment_id": exp_id,
+                            "experiment_seed": config.seed,
+                            "experiment_model": config.agent_model,
+                            "task_source": config.task_source,
+                            "repeat_index": repetition + 1,
+                        }
+                    )
 
-            run = ExperimentRun(
-                run_id=f"run-{task_id}",
-                task_id=task_id,
-                result=run_result,
-                started_at=started_at,
-                finished_at=datetime.utcnow().isoformat(),
-                duration_seconds=run_result.duration_seconds if run_result else 0.0,
-            )
-            self.manager.add_run(exp_id, run)
+                previous_runs = self.manager.get_runs(exp_id)
+                suffix = f"-rep-{repetition + 1}" if config.repetitions_per_task > 1 else ""
+                if any(existing.task_id == task_id for existing in previous_runs):
+                    suffix = f"-rep-{repetition + 1}-run-{run_count}"
+                run = ExperimentRun(
+                    run_id=f"run-{task_id}{suffix}",
+                    task_id=task_id,
+                    result=run_result,
+                    started_at=run_started_at,
+                    finished_at=datetime.utcnow().isoformat(),
+                    duration_seconds=run_result.duration_seconds if run_result else 0.0,
+                )
+                self.manager.add_run(exp_id, run)
+            if run_count >= config.max_runs:
+                break
 
         self.manager.finish_experiment(exp_id)
         metrics = self.manager.compute_metrics(exp_id)

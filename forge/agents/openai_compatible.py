@@ -342,6 +342,7 @@ Start by exploring the repository structure, then identify the bug, fix it, run 
         run_config: RunConfig,
     ) -> Trajectory:
         """Execute the agent using the OpenAI-compatible API."""
+        self._token_usage = {"prompt_tokens": 0, "completion_tokens": 0}
         client = self._get_client()
         if client is None:
             # Return a trajectory with a single error step

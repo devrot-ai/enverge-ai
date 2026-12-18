@@ -2,6 +2,12 @@
 
 This document describes the experiments designed to evaluate ForgeLab's hypotheses. Each experiment compares two approaches while holding all other variables constant.
 
+## Reproducible benchmark runs
+
+`ExperimentConfig.repetitions_per_task` controls how many times each task is run (default `1`); `max_runs` caps the total attempts. Experiment reports include a Wilson 95% confidence interval for the observed success rate, median and p95 latency, token totals and averages when usage is recorded, and cost totals only when a provider or integration supplies numeric `cost_usd` data. ForgeLab does not apply a built-in model price table, avoiding stale or mismatched cost estimates.
+
+Reports retain the configured model identifier, experiment seed, task source, and repetition index. The run orchestrator also records the agent provider/model configuration and available run, task, and world seeds in run metadata. Use `task_source="heldout"` for a held-out evaluation set, and keep it separate from tasks used for curriculum selection or training.
+
 ## Experiment A: Static vs Adaptive Curriculum
 
 **Question:** Does adaptive task selection improve performance on a fixed held-out benchmark?

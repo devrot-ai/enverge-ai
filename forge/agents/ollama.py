@@ -242,6 +242,7 @@ class OpenSourceAgent(BaseAgent):
         run_config: RunConfig,
     ) -> Trajectory:
         """Execute a task using the open-source model."""
+        self._token_usage = {"prompt_tokens": 0, "completion_tokens": 0}
         trajectory = Trajectory(
             agent_id=self.agent_id,
             agent_type=self.agent_type,

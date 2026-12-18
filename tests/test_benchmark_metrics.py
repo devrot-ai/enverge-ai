@@ -1,0 +1,138 @@
+"""Tests for reproducible experiment execution and benchmark reporting."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from forge.core.schemas import (
+    AgentConfig,
+    FailureCategory,
+    RunConfig,
+    RunResult,
+    RunStatus,
+    TaskCategory,
+    TaskSpec,
+    Trajectory,
+)
+from forge.evaluation.metrics import compute_metrics_summary, proportion_confidence_interval
+from forge.experiments.manager import ExperimentConfig, ExperimentManager
+from forge.experiments.runner import ExperimentRunner
+
+
+def _run_result(
+    run_id: str,
+    passed: bool,
+    duration: float,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    cost_usd: float | None = None,
+) -> RunResult:
+    result = RunResult(run_id=run_id, task_id="task-1", agent_id="agent-1", status=RunStatus.COMPLETED)
+    result.passed = passed
+    result.duration_seconds = duration
+    result.diagnosis = SimpleNamespace(primary_category=FailureCategory.AGENT_FAILURE)
+    result.trajectory = Trajectory(run_id=run_id, task_id="task-1", agent_id="agent-1")
+    result.trajectory.total_token_usage = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+    result.metadata = {}
+    if cost_usd is not None:
+        result.metadata["cost_usd"] = cost_usd
+    return result
+
+
+def test_proportion_confidence_interval_uses_wilson_score_bounds():
+    interval = proportion_confidence_interval(50, 100)
+
+    assert interval["n"] == 100
+    assert interval["confidence_level"] == 0.95
+    assert interval["lower_bound"] == pytest.approx(0.4038, abs=0.0001)
+    assert interval["upper_bound"] == pytest.approx(0.5962, abs=0.0001)
+
+
+def test_proportion_confidence_interval_handles_empty_and_boundary_samples():
+    empty = proportion_confidence_interval(0, 0)
+    all_passed = proportion_confidence_interval(10, 10)
+
+    assert empty["lower_bound"] is None
+    assert empty["upper_bound"] is None
+    assert all_passed["lower_bound"] < 1.0
+    assert all_passed["upper_bound"] == 1.0
+
+
+def test_metrics_summary_reports_latency_tokens_and_observed_cost():
+    results = [
+        _run_result("run-1", True, 1.0, prompt_tokens=10, completion_tokens=5, cost_usd=0.02),
+        _run_result("run-2", False, 2.0, prompt_tokens=30, completion_tokens=10),
+    ]
+
+    metrics = compute_metrics_summary(results)
+
+    assert metrics["success_rate_confidence_interval"]["n"] == 2
+    assert metrics["median_duration_seconds"] == 1.5
+    assert metrics["p95_duration_seconds"] == 2.0
+    assert metrics["total_prompt_tokens"] == 40
+    assert metrics["total_completion_tokens"] == 15
+    assert metrics["average_prompt_tokens"] == 20.0
+    assert metrics["token_usage_runs"] == 2
+    assert metrics["total_cost_usd"] == 0.02
+    assert metrics["average_cost_usd"] == 0.02
+    assert metrics["cost_observations"] == 1
+
+
+def test_experiment_runner_supports_repeats_and_respects_max_runs():
+    manager = ExperimentManager()
+    runner = ExperimentRunner(manager)
+    calls = []
+
+    def run_task(task_id: str, agent_type: str) -> RunResult:
+        calls.append((task_id, agent_type))
+        return _run_result(f"agent-run-{len(calls)}", True, 0.5)
+
+    config = ExperimentConfig(
+        name="repeatable benchmark",
+        hypothesis="repeat runs improve confidence",
+        agent_model="test-model",
+        task_source="heldout",
+        max_runs=3,
+        repetitions_per_task=2,
+        seed=17,
+    )
+    result = runner.run_experiment(config, ["task-1", "task-2"], orchestrator_run=run_task)
+    runs = manager.get_runs(result.experiment_id)
+
+    assert calls == [("task-1", "mock"), ("task-1", "mock"), ("task-2", "mock")]
+    assert len({run.run_id for run in runs}) == 3
+    assert [run.result.metadata["repeat_index"] for run in runs] == [1, 2, 1]
+    assert all(run.result.metadata["experiment_seed"] == 17 for run in runs)
+    assert result.metrics["agent_model"] == "test-model"
+    assert result.metrics["task_source"] == "heldout"
+    assert result.metrics["repetitions_per_task"] == 2
+
+
+def test_openai_agent_token_usage_is_scoped_to_each_execution():
+    from forge.agents.openai_compatible import OpenAICompatibleAgent
+
+    class FakeToolCall:
+        id = "call-1"
+        function = SimpleNamespace(name="finish_task", arguments=json.dumps({"success": True}))
+
+        def model_dump(self):
+            return {"id": self.id, "function": {"name": self.function.name}}
+
+    response = SimpleNamespace(
+        usage=SimpleNamespace(prompt_tokens=7, completion_tokens=3),
+        choices=[SimpleNamespace(message=SimpleNamespace(tool_calls=[FakeToolCall()], content=None))],
+    )
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: response)))
+    agent = OpenAICompatibleAgent(AgentConfig(agent_type="openai_compatible", model="test-model"))
+    agent._get_client = lambda: client
+    task = TaskSpec(world_id="world-1", category=TaskCategory.BUG_REPAIR, description="fix a bug")
+
+    first = agent.execute(task, None, RunConfig(task_id=task.task_id, agent_id=agent.agent_id))
+    second = agent.execute(task, None, RunConfig(task_id=task.task_id, agent_id=agent.agent_id))
+
+    assert first.total_token_usage == {"prompt_tokens": 7, "completion_tokens": 3}
+    assert second.total_token_usage == {"prompt_tokens": 7, "completion_tokens": 3}

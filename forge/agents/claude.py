@@ -237,6 +237,7 @@ class ClaudeAgent(BaseAgent):
         run_config: RunConfig,
     ) -> Trajectory:
         """Execute a task using Claude with tool-calling."""
+        self._token_usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
         trajectory = Trajectory(
             agent_id=self.agent_id,
             agent_type=self.agent_type,

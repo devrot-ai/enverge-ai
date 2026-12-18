@@ -95,6 +95,37 @@ class RunOrchestrator:
             result.metadata["capabilities"] = list(task.capabilities or [])
             result.metadata["mutation_id"] = world.mutation_id
             result.metadata["template_name"] = world.template_name
+            result.metadata["world_seed"] = world.seed
+            result.metadata["task_seed"] = task.metadata.get("seed")
+            result.metadata["run_seed"] = run_config.seed
+            if run_config.experiment_id:
+                result.metadata["experiment_id"] = run_config.experiment_id
+
+            agent_stats = {}
+            get_stats = getattr(agent, "get_stats", None)
+            if callable(get_stats):
+                try:
+                    stats = get_stats()
+                    if isinstance(stats, dict):
+                        agent_stats = stats
+                except Exception:
+                    logger.debug("Unable to collect agent stats for run %s", run_config.run_id, exc_info=True)
+            agent_config = {"agent_type": getattr(agent, "agent_type", None)}
+            for key in ("provider", "model", "max_steps", "temperature"):
+                value = getattr(agent, key, None)
+                if value is None:
+                    value = agent_stats.get(key)
+                if value is not None:
+                    agent_config[key] = value
+            result.metadata["agent_config"] = agent_config
+
+            token_usage = getattr(trajectory, "total_token_usage", None) or agent_stats.get("token_usage")
+            if isinstance(token_usage, dict):
+                result.metadata["token_usage"] = token_usage.copy()
+                if hasattr(trajectory, "total_token_usage") and not trajectory.total_token_usage:
+                    trajectory.total_token_usage = token_usage.copy()
+                if token_usage.get("cost_usd") is not None:
+                    result.metadata["cost_usd"] = token_usage["cost_usd"]
 
             # Check if agent believes it succeeded
             for step in trajectory.steps:
