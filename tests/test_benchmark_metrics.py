@@ -191,6 +191,52 @@ def test_confidence_interval_rejects_non_finite_samples(invalid_value):
     assert result.details == {"error": "Sample values must all be finite"}
 
 
+def test_chi_square_rejects_negative_observed_frequencies():
+    result = StatisticalAnalyzer().chi_square([-1, 3])
+
+    assert result.details == {"error": "Observed frequencies must be non-negative"}
+
+
+def test_chi_square_rejects_zero_total_observed_frequency():
+    result = StatisticalAnalyzer().chi_square([0, 0])
+
+    assert result.details == {"error": "Observed frequencies must sum to more than zero"}
+
+
+def test_chi_square_rejects_non_positive_expected_frequencies():
+    result = StatisticalAnalyzer().chi_square([1, 1], expected=[0, 2])
+
+    assert result.details == {"error": "Expected frequencies must be greater than zero"}
+
+
+@pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), float("-inf")])
+def test_chi_square_rejects_non_finite_observed_frequencies(invalid_value):
+    result = StatisticalAnalyzer().chi_square([1, invalid_value])
+
+    assert result.details == {"error": "Observed frequencies must all be finite"}
+
+
+@pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), float("-inf")])
+def test_chi_square_rejects_non_finite_expected_frequencies(invalid_value):
+    result = StatisticalAnalyzer().chi_square([1, 1], expected=[1, invalid_value])
+
+    assert result.details == {"error": "Expected frequencies must all be finite"}
+
+
+def test_chi_square_rejects_a_single_category():
+    result = StatisticalAnalyzer().chi_square([5])
+
+    assert result.details == {"error": "At least 2 categories are required"}
+
+
+def test_chi_square_accepts_valid_frequencies():
+    result = StatisticalAnalyzer().chi_square([10, 10], expected=[10, 10])
+
+    assert result.statistic == 0
+    assert result.p_value == 1
+    assert result.details == {"df": 1, "observed": [10, 10], "expected": [10, 10]}
+
+
 def test_metrics_summary_reports_latency_tokens_and_observed_cost():
     results = [
         _run_result("run-1", True, 1.0, prompt_tokens=10, completion_tokens=5, cost_usd=0.02),

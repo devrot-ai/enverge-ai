@@ -374,6 +374,24 @@ class StatisticalAnalyzer:
                 details={"error": "No observed values"},
             )
 
+        if not all(math.isfinite(value) for value in observed):
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Observed frequencies must all be finite"},
+            )
+
+        if any(value < 0 for value in observed):
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Observed frequencies must be non-negative"},
+            )
+
+        if sum(observed) <= 0:
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Observed frequencies must sum to more than zero"},
+            )
+
         if expected is None:
             total = sum(observed)
             expected = [total / len(observed)] * len(observed)
@@ -384,11 +402,28 @@ class StatisticalAnalyzer:
                 details={"error": "Observed and expected must have same length"},
             )
 
+        if len(observed) < 2:
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "At least 2 categories are required"},
+            )
+
+        if not all(math.isfinite(value) for value in expected):
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Expected frequencies must all be finite"},
+            )
+
+        if any(value <= 0 for value in expected):
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Expected frequencies must be greater than zero"},
+            )
+
         # Calculate chi-square statistic
         chi2 = 0.0
         for o, e in zip(observed, expected):
-            if e > 0:
-                chi2 += (o - e) ** 2 / e
+            chi2 += (o - e) ** 2 / e
 
         # Degrees of freedom
         df = len(observed) - 1
@@ -633,6 +668,9 @@ class StatisticalAnalyzer:
         Returns:
             Approximate p-value.
         """
+        if chi2 <= 0:
+            return 1.0
+
         if df <= 0:
             return 1.0
 
