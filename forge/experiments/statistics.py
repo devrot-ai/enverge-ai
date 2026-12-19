@@ -142,6 +142,12 @@ def _sample_values_are_finite(*groups: list[float]) -> bool:
     return all(math.isfinite(value) for group in groups for value in group)
 
 
+def _sample_variance(values: list[float]) -> float:
+    """Calculate the unbiased sample variance."""
+    mean = sum(values) / len(values)
+    return sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+
+
 class StatisticalAnalyzer:
     """Perform statistical analysis on experiment results.
 
@@ -191,6 +197,14 @@ class StatisticalAnalyzer:
                 details={"error": "Sample values must all be finite"},
             )
 
+        variance_a = _sample_variance(group_a)
+        variance_b = _sample_variance(group_b)
+        if variance_a / len(group_a) + variance_b / len(group_b) == 0:
+            return StatisticalResult(
+                test_name="t-test",
+                details={"error": "Zero standard error"},
+            )
+
         if self._has_scipy:
             result = self._ttest_scipy(group_a, group_b, two_tailed)
         else:
@@ -232,8 +246,8 @@ class StatisticalAnalyzer:
         mean_a = sum(group_a) / len(group_a)
         mean_b = sum(group_b) / len(group_b)
 
-        var_a = sum((x - mean_a) ** 2 for x in group_a) / (len(group_a) - 1)
-        var_b = sum((x - mean_b) ** 2 for x in group_b) / (len(group_b) - 1)
+        var_a = _sample_variance(group_a)
+        var_b = _sample_variance(group_b)
 
         n_a = len(group_a)
         n_b = len(group_b)
@@ -532,8 +546,8 @@ class StatisticalAnalyzer:
         mean_a = sum(group_a) / len(group_a)
         mean_b = sum(group_b) / len(group_b)
 
-        var_a = sum((x - mean_a) ** 2 for x in group_a) / (len(group_a) - 1)
-        var_b = sum((x - mean_b) ** 2 for x in group_b) / (len(group_b) - 1)
+        var_a = _sample_variance(group_a)
+        var_b = _sample_variance(group_b)
 
         se = math.sqrt(var_a / len(group_a) + var_b / len(group_b))
         if se == 0:

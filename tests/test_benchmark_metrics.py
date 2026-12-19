@@ -114,6 +114,23 @@ def test_manual_ttest_uses_student_t_distribution_for_p_value():
     assert result.p_value == pytest.approx(0.10557280900008414)
 
 
+@pytest.mark.parametrize("use_scipy", [False, True])
+@pytest.mark.parametrize(
+    ("group_a", "group_b"),
+    [([2.0, 2.0], [2.0, 2.0]), ([3.0, 3.0], [1.0, 1.0])],
+)
+def test_ttest_rejects_zero_standard_error_groups(use_scipy, group_a, group_b):
+    if use_scipy:
+        pytest.importorskip("scipy")
+
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = use_scipy
+
+    result = analyzer.ttest(group_a, group_b)
+
+    assert result.details == {"error": "Zero standard error"}
+
+
 def test_confidence_interval_uses_requested_confidence_for_large_samples():
     analyzer = StatisticalAnalyzer()
     analyzer._has_scipy = False
