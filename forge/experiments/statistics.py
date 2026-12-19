@@ -114,7 +114,7 @@ def _normal_critical_value(confidence: float) -> float:
     return (lower + upper) / 2.0
 
 
-def _student_t_survival(value: float, degrees_of_freedom: int) -> float:
+def _student_t_survival(value: float, degrees_of_freedom: float) -> float:
     """Return the upper-tail probability for a positive Student's t value."""
     x = degrees_of_freedom / (degrees_of_freedom + value * value)
     return 0.5 * _regularized_incomplete_beta(x, degrees_of_freedom / 2.0, 0.5)
@@ -570,27 +570,16 @@ class StatisticalAnalyzer:
         )
 
     def _t_distribution_p_value(self, t: float, df: float) -> float:
-        """Approximate p-value from t-statistic using normal approximation.
+        """Calculate the two-tailed p-value from a Student's t statistic.
 
         Args:
             t: Absolute t-statistic.
             df: Degrees of freedom.
 
         Returns:
-            Approximate two-tailed p-value.
+            Two-tailed p-value.
         """
-        # For large df, t-distribution approaches normal
-        # Use a simple approximation
-        if df > 100:
-            # Normal approximation
-            z = t
-            p = 2 * (1 - self._normal_cdf(z))
-        else:
-            # Adjusted approximation for small df
-            z = t * (1 - 1 / (4 * df))
-            p = 2 * (1 - self._normal_cdf(z))
-
-        return max(0.0, min(1.0, p))
+        return max(0.0, min(1.0, 2.0 * _student_t_survival(t, df)))
 
     def _normal_cdf(self, x: float) -> float:
         """Approximate the standard normal CDF.

@@ -103,6 +103,17 @@ def test_one_tailed_ttest_checks_group_a_greater_than_group_b(use_scipy):
     assert lesser.p_value == pytest.approx(1 - two_tailed.p_value / 2)
 
 
+def test_manual_ttest_uses_student_t_distribution_for_p_value():
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = False
+
+    result = analyzer.ttest([1.0, 2.0], [3.0, 4.0])
+
+    assert result.statistic == pytest.approx(-2.82842712474619)
+    assert result.details["df"] == 2.0
+    assert result.p_value == pytest.approx(0.10557280900008414)
+
+
 def test_confidence_interval_uses_requested_confidence_for_large_samples():
     analyzer = StatisticalAnalyzer()
     analyzer._has_scipy = False
