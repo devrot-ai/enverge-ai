@@ -85,6 +85,24 @@ def test_effect_size_rejects_zero_pooled_variance(group_a, group_b):
     assert result.details == {"error": "Pooled standard deviation must be greater than zero"}
 
 
+@pytest.mark.parametrize("use_scipy", [False, True])
+def test_one_tailed_ttest_checks_group_a_greater_than_group_b(use_scipy):
+    if use_scipy:
+        pytest.importorskip("scipy")
+
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = use_scipy
+    group_a = [1.0, 2.0, 3.0]
+    group_b = [0.0, 1.0, 2.0]
+
+    two_tailed = analyzer.ttest(group_a, group_b)
+    greater = analyzer.ttest(group_a, group_b, two_tailed=False)
+    lesser = analyzer.ttest(group_b, group_a, two_tailed=False)
+
+    assert greater.p_value == pytest.approx(two_tailed.p_value / 2)
+    assert lesser.p_value == pytest.approx(1 - two_tailed.p_value / 2)
+
+
 def test_confidence_interval_uses_requested_confidence_for_large_samples():
     analyzer = StatisticalAnalyzer()
     analyzer._has_scipy = False

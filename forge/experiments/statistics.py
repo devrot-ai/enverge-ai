@@ -174,7 +174,7 @@ class StatisticalAnalyzer:
         Args:
             group_a: First group of values.
             group_b: Second group of values.
-            two_tailed: Whether to perform a two-tailed test.
+            two_tailed: Whether to perform a two-tailed test. If False, tests whether group A is greater than group B.
 
         Returns:
             StatisticalResult with t-statistic and p-value.
@@ -192,9 +192,16 @@ class StatisticalAnalyzer:
             )
 
         if self._has_scipy:
-            return self._ttest_scipy(group_a, group_b, two_tailed)
+            result = self._ttest_scipy(group_a, group_b, two_tailed)
         else:
-            return self._ttest_manual(group_a, group_b, two_tailed)
+            result = self._ttest_manual(group_a, group_b, two_tailed)
+
+        if not two_tailed and "error" not in result.details:
+            half_p_value = result.p_value / 2
+            result.p_value = half_p_value if result.statistic > 0 else 1 - half_p_value
+            result.significant = result.p_value < self.alpha
+
+        return result
 
     def effect_size(
         self,
