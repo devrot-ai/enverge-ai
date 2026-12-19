@@ -137,6 +137,11 @@ def _student_t_critical_value(confidence: float, degrees_of_freedom: int) -> flo
     return (lower + upper) / 2.0
 
 
+def _sample_values_are_finite(*groups: list[float]) -> bool:
+    """Check that every sample value is finite."""
+    return all(math.isfinite(value) for group in groups for value in group)
+
+
 class StatisticalAnalyzer:
     """Perform statistical analysis on experiment results.
 
@@ -180,6 +185,12 @@ class StatisticalAnalyzer:
                 details={"error": "Each group needs at least 2 samples"},
             )
 
+        if not _sample_values_are_finite(group_a, group_b):
+            return StatisticalResult(
+                test_name="t-test",
+                details={"error": "Sample values must all be finite"},
+            )
+
         if self._has_scipy:
             return self._ttest_scipy(group_a, group_b, two_tailed)
         else:
@@ -203,6 +214,12 @@ class StatisticalAnalyzer:
             return StatisticalResult(
                 test_name="cohens_d",
                 details={"error": "Each group needs at least 2 samples"},
+            )
+
+        if not _sample_values_are_finite(group_a, group_b):
+            return StatisticalResult(
+                test_name="cohens_d",
+                details={"error": "Sample values must all be finite"},
             )
 
         mean_a = sum(group_a) / len(group_a)
@@ -272,6 +289,12 @@ class StatisticalAnalyzer:
             return StatisticalResult(
                 test_name="confidence_interval",
                 details={"error": "No values provided"},
+            )
+
+        if not _sample_values_are_finite(values):
+            return StatisticalResult(
+                test_name="confidence_interval",
+                details={"error": "Sample values must all be finite"},
             )
 
         n = len(values)

@@ -117,6 +117,27 @@ def test_confidence_interval_rejects_invalid_confidence(confidence):
     assert result.details == {"error": "Confidence level must be between 0 and 1"}
 
 
+@pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), float("-inf")])
+def test_ttest_rejects_non_finite_samples(invalid_value):
+    result = StatisticalAnalyzer().ttest([1.0, 2.0], [3.0, invalid_value])
+
+    assert result.details == {"error": "Sample values must all be finite"}
+
+
+@pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), float("-inf")])
+def test_effect_size_rejects_non_finite_samples(invalid_value):
+    result = StatisticalAnalyzer().effect_size([1.0, 2.0], [3.0, invalid_value])
+
+    assert result.details == {"error": "Sample values must all be finite"}
+
+
+@pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), float("-inf")])
+def test_confidence_interval_rejects_non_finite_samples(invalid_value):
+    result = StatisticalAnalyzer().confidence_interval([1.0, invalid_value])
+
+    assert result.details == {"error": "Sample values must all be finite"}
+
+
 def test_metrics_summary_reports_latency_tokens_and_observed_cost():
     results = [
         _run_result("run-1", True, 1.0, prompt_tokens=10, completion_tokens=5, cost_usd=0.02),
