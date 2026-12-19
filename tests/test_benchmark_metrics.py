@@ -104,6 +104,13 @@ def test_confidence_interval_uses_t_critical_value_for_small_samples():
     assert result.details["ci_upper"] == pytest.approx(7.3138, abs=0.0001)
 
 
+def test_confidence_interval_rejects_single_sample():
+    result = StatisticalAnalyzer().confidence_interval([1.0])
+
+    assert result.test_name == "confidence_interval"
+    assert result.details == {"error": "At least 2 samples are required"}
+
+
 def test_confidence_interval_handles_confidence_close_to_one():
     result = StatisticalAnalyzer().confidence_interval(list(range(100)), confidence=0.9999999999999999)
 

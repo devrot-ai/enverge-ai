@@ -297,15 +297,14 @@ class StatisticalAnalyzer:
                 details={"error": "Sample values must all be finite"},
             )
 
-        n = len(values)
-        mean = sum(values) / n
-
-        if n < 2:
+        if len(values) < 2:
             return StatisticalResult(
                 test_name="confidence_interval",
-                statistic=mean,
-                details={"ci_lower": mean, "ci_upper": mean, "n": n},
+                details={"error": "At least 2 samples are required"},
             )
+
+        n = len(values)
+        mean = sum(values) / n
 
         std = math.sqrt(sum((x - mean) ** 2 for x in values) / (n - 1))
         se = std / math.sqrt(n)
