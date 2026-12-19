@@ -35,6 +35,108 @@ class StatisticalResult:
         }
 
 
+def _beta_continued_fraction(a: float, b: float, x: float) -> float:
+    """Evaluate the continued fraction used by the incomplete beta function."""
+    max_iterations = 200
+    epsilon = 3e-14
+    minimum = 1e-300
+    sum_ab = a + b
+    d = 1.0 - sum_ab * x / (a + 1.0)
+    if abs(d) < minimum:
+        d = minimum
+    d = 1.0 / d
+    result = d
+    c = 1.0
+
+    for iteration in range(1, max_iterations + 1):
+        twice_iteration = 2 * iteration
+        coefficient = iteration * (b - iteration) * x / (
+            (a + twice_iteration - 1.0) * (a + twice_iteration)
+        )
+        d = 1.0 + coefficient * d
+        if abs(d) < minimum:
+            d = minimum
+        c = 1.0 + coefficient / c
+        if abs(c) < minimum:
+            c = minimum
+        d = 1.0 / d
+        result *= d * c
+
+        coefficient = -(a + iteration) * (sum_ab + iteration) * x / (
+            (a + twice_iteration) * (a + twice_iteration + 1.0)
+        )
+        d = 1.0 + coefficient * d
+        if abs(d) < minimum:
+            d = minimum
+        c = 1.0 + coefficient / c
+        if abs(c) < minimum:
+            c = minimum
+        d = 1.0 / d
+        delta = d * c
+        result *= delta
+        if abs(delta - 1.0) < epsilon:
+            break
+
+    return result
+
+
+def _regularized_incomplete_beta(x: float, a: float, b: float) -> float:
+    """Evaluate the regularized incomplete beta function."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+
+    factor = math.exp(
+        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+        + a * math.log(x)
+        + b * math.log1p(-x)
+    )
+    if x < (a + 1.0) / (a + b + 2.0):
+        return factor * _beta_continued_fraction(a, b, x) / a
+    return 1.0 - factor * _beta_continued_fraction(b, a, 1.0 - x) / b
+
+
+def _normal_critical_value(confidence: float) -> float:
+    """Find the positive two-sided normal critical value by bisection."""
+    tail_probability = (1.0 - confidence) / 2.0
+    lower = 0.0
+    upper = 1.0
+    while 0.5 * math.erfc(upper / math.sqrt(2.0)) > tail_probability:
+        upper *= 2.0
+
+    for _ in range(100):
+        midpoint = (lower + upper) / 2.0
+        if 0.5 * math.erfc(midpoint / math.sqrt(2.0)) > tail_probability:
+            lower = midpoint
+        else:
+            upper = midpoint
+    return (lower + upper) / 2.0
+
+
+def _student_t_survival(value: float, degrees_of_freedom: int) -> float:
+    """Return the upper-tail probability for a positive Student's t value."""
+    x = degrees_of_freedom / (degrees_of_freedom + value * value)
+    return 0.5 * _regularized_incomplete_beta(x, degrees_of_freedom / 2.0, 0.5)
+
+
+def _student_t_critical_value(confidence: float, degrees_of_freedom: int) -> float:
+    """Find the positive two-sided Student's t critical value by bisection."""
+    tail_probability = (1.0 - confidence) / 2.0
+    lower = 0.0
+    upper = 1.0
+    while _student_t_survival(upper, degrees_of_freedom) > tail_probability:
+        upper *= 2.0
+
+    for _ in range(100):
+        midpoint = (lower + upper) / 2.0
+        if _student_t_survival(midpoint, degrees_of_freedom) > tail_probability:
+            lower = midpoint
+        else:
+            upper = midpoint
+    return (lower + upper) / 2.0
+
+
 class StatisticalAnalyzer:
     """Perform statistical analysis on experiment results.
 
@@ -160,6 +262,12 @@ class StatisticalAnalyzer:
         Returns:
             StatisticalResult with confidence interval bounds.
         """
+        if not math.isfinite(confidence) or not 0.0 < confidence < 1.0:
+            return StatisticalResult(
+                test_name="confidence_interval",
+                details={"error": "Confidence level must be between 0 and 1"},
+            )
+
         if not values:
             return StatisticalResult(
                 test_name="confidence_interval",
@@ -179,32 +287,11 @@ class StatisticalAnalyzer:
         std = math.sqrt(sum((x - mean) ** 2 for x in values) / (n - 1))
         se = std / math.sqrt(n)
 
-        # Use z-score approximation for large samples, t-approximation for small
+        # Use a normal approximation for large samples and Student's t otherwise.
         if n >= 30:
-            if confidence == 0.95:
-                z = 1.96
-            elif confidence == 0.99:
-                z = 2.576
-            else:
-                z = 1.96  # Default to 95%
+            z = _normal_critical_value(confidence)
         else:
-            # Approximate t-value for small samples
-            t_values = {
-                2: 12.706,
-                3: 4.303,
-                4: 3.182,
-                5: 2.776,
-                6: 2.447,
-                7: 2.365,
-                8: 2.306,
-                9: 2.262,
-                10: 2.228,
-                15: 2.131,
-                20: 2.086,
-                25: 2.060,
-            }
-            t = t_values.get(n, 2.048)  # Default for n=26-29
-            z = t if confidence == 0.95 else t * 1.3  # Approximate for 99%
+            z = _student_t_critical_value(confidence, n - 1)
 
         margin = z * se
         ci_lower = mean - margin

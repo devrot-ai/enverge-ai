@@ -85,6 +85,38 @@ def test_effect_size_rejects_zero_pooled_variance(group_a, group_b):
     assert result.details == {"error": "Pooled standard deviation must be greater than zero"}
 
 
+def test_confidence_interval_uses_requested_confidence_for_large_samples():
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = False
+    result = analyzer.confidence_interval(list(range(100)), confidence=0.90)
+
+    assert result.details["confidence"] == 0.90
+    assert result.details["ci_lower"] == pytest.approx(44.7280, abs=0.0001)
+    assert result.details["ci_upper"] == pytest.approx(54.2720, abs=0.0001)
+
+
+def test_confidence_interval_uses_t_critical_value_for_small_samples():
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = False
+    result = analyzer.confidence_interval([0.0, 2.0], confidence=0.90)
+
+    assert result.details["ci_lower"] == pytest.approx(-5.3138, abs=0.0001)
+    assert result.details["ci_upper"] == pytest.approx(7.3138, abs=0.0001)
+
+
+def test_confidence_interval_handles_confidence_close_to_one():
+    result = StatisticalAnalyzer().confidence_interval(list(range(100)), confidence=0.9999999999999999)
+
+    assert result.details["ci_lower"] < result.statistic < result.details["ci_upper"]
+
+
+@pytest.mark.parametrize("confidence", [0.0, 1.0, -0.1, 1.1, float("nan")])
+def test_confidence_interval_rejects_invalid_confidence(confidence):
+    result = StatisticalAnalyzer().confidence_interval([1.0, 2.0], confidence=confidence)
+
+    assert result.details == {"error": "Confidence level must be between 0 and 1"}
+
+
 def test_metrics_summary_reports_latency_tokens_and_observed_cost():
     results = [
         _run_result("run-1", True, 1.0, prompt_tokens=10, completion_tokens=5, cost_usd=0.02),
