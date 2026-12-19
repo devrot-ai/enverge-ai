@@ -209,6 +209,12 @@ def test_chi_square_rejects_non_positive_expected_frequencies():
     assert result.details == {"error": "Expected frequencies must be greater than zero"}
 
 
+def test_chi_square_rejects_expected_frequencies_with_different_total():
+    result = StatisticalAnalyzer().chi_square([10, 10], expected=[5, 5])
+
+    assert result.details == {"error": "Expected frequencies must sum to observed total"}
+
+
 @pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), float("-inf")])
 def test_chi_square_rejects_non_finite_observed_frequencies(invalid_value):
     result = StatisticalAnalyzer().chi_square([1, invalid_value])
@@ -235,6 +241,15 @@ def test_chi_square_accepts_valid_frequencies():
     assert result.statistic == 0
     assert result.p_value == 1
     assert result.details == {"df": 1, "observed": [10, 10], "expected": [10, 10]}
+
+
+def test_chi_square_accepts_expected_totals_with_floating_point_rounding():
+    result = StatisticalAnalyzer().chi_square(
+        [0, 0, 1], expected=[0.1, 0.2, 0.6999999999999999]
+    )
+
+    assert result.statistic is not None
+    assert result.details["expected"] == [0.1, 0.2, 0.7]
 
 
 def test_metrics_summary_reports_latency_tokens_and_observed_cost():

@@ -420,6 +420,20 @@ class StatisticalAnalyzer:
                 details={"error": "Expected frequencies must be greater than zero"},
             )
 
+        observed_total = sum(observed)
+        expected_total = sum(expected)
+        if not math.isfinite(observed_total) or not math.isfinite(expected_total):
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Frequency totals must be finite"},
+            )
+
+        if not math.isclose(observed_total, expected_total, rel_tol=1e-9, abs_tol=1e-9):
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Expected frequencies must sum to observed total"},
+            )
+
         # Calculate chi-square statistic
         chi2 = 0.0
         for o, e in zip(observed, expected):
