@@ -487,12 +487,22 @@ class StatisticalAnalyzer:
         # Calculate chi-square statistic
         chi2 = 0.0
         for o, e in zip(observed, expected):
-            chi2 += (o - e) ** 2 / e
+            try:
+                contribution = ((o - e) / math.sqrt(e)) ** 2
+            except OverflowError:
+                contribution = math.inf
+
+            chi2 += contribution
+            if not math.isfinite(chi2):
+                return StatisticalResult(
+                    test_name="chi_square",
+                    details={"error": "Chi-square statistic must be finite"},
+                )
 
         # Degrees of freedom
         df = len(observed) - 1
 
-        # Approximate p-value using Wilson-Hilferty transformation
+        # Calculate the p-value using the regularized gamma function.
         p_value = self._chi_square_p_value(chi2, df)
 
         return StatisticalResult(

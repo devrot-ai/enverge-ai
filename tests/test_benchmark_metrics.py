@@ -254,6 +254,22 @@ def test_chi_square_accepts_valid_frequencies():
     assert result.details == {"df": 1, "observed": [10, 10], "expected": [10, 10]}
 
 
+def test_chi_square_avoids_overflow_for_large_finite_frequencies():
+    result = StatisticalAnalyzer().chi_square(
+        [1e308, 0], expected=[5e307, 5e307]
+    )
+
+    assert result.statistic == pytest.approx(1e308)
+
+
+def test_chi_square_rejects_unrepresentable_statistic():
+    result = StatisticalAnalyzer().chi_square(
+        [1e308, 0], expected=[1e-300, 1e308]
+    )
+
+    assert result.details == {"error": "Chi-square statistic must be finite"}
+
+
 def test_chi_square_p_value_is_accurate_near_the_expected_fit():
     analyzer = StatisticalAnalyzer()
     analyzer._has_scipy = False
