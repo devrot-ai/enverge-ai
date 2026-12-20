@@ -97,6 +97,53 @@ def _regularized_incomplete_beta(x: float, a: float, b: float) -> float:
     return 1.0 - factor * _beta_continued_fraction(b, a, 1.0 - x) / b
 
 
+def _regularized_gamma_q(a: float, x: float) -> float:
+    """Evaluate the regularized upper incomplete gamma function."""
+    if x <= 0.0:
+        return 1.0
+    if math.isinf(x):
+        return 0.0
+
+    epsilon = 3e-14
+    minimum = 1e-300
+    log_factor = a * math.log(x) - x - math.lgamma(a)
+
+    if x < a + 1.0:
+        term = total = 1.0 / a
+        current_a = a
+        for _ in range(10000):
+            current_a += 1.0
+            term *= x / current_a
+            total += term
+            if abs(term) <= abs(total) * epsilon:
+                break
+        lower_tail = total * math.exp(log_factor)
+        return max(0.0, min(1.0, 1.0 - lower_tail))
+
+    b = x + 1.0 - a
+    c = 1.0 / minimum
+    d = 1.0 / max(abs(b), minimum)
+    if b < 0.0:
+        d = -d
+    fraction = d
+    for iteration in range(1, 10001):
+        coefficient = -iteration * (iteration - a)
+        b += 2.0
+        d = coefficient * d + b
+        if abs(d) < minimum:
+            d = minimum
+        c = b + coefficient / c
+        if abs(c) < minimum:
+            c = minimum
+        d = 1.0 / d
+        delta = d * c
+        fraction *= delta
+        if abs(delta - 1.0) <= epsilon:
+            break
+
+    return max(0.0, min(1.0, math.exp(log_factor) * fraction))
+
+
 def _normal_critical_value(confidence: float) -> float:
     """Find the positive two-sided normal critical value by bisection."""
     tail_probability = (1.0 - confidence) / 2.0
@@ -659,14 +706,14 @@ class StatisticalAnalyzer:
         return 0.5 * math.erfc(-x / math.sqrt(2.0))
 
     def _chi_square_p_value(self, chi2: float, df: int) -> float:
-        """Approximate p-value for chi-square statistic.
+        """Calculate the upper-tail p-value for a chi-square statistic.
 
         Args:
             chi2: Chi-square statistic.
             df: Degrees of freedom.
 
         Returns:
-            Approximate p-value.
+            Upper-tail p-value.
         """
         if chi2 <= 0:
             return 1.0
@@ -674,8 +721,4 @@ class StatisticalAnalyzer:
         if df <= 0:
             return 1.0
 
-        # Wilson-Hilferty transformation to normal
-        z = ((chi2 / df) ** (1 / 3) - (1 - 2 / (9 * df))) / math.sqrt(2 / (9 * df))
-
-        p = 1 - self._normal_cdf(z)
-        return max(0.0, min(1.0, p))
+        return _regularized_gamma_q(df / 2.0, chi2 / 2.0)

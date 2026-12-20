@@ -263,6 +263,25 @@ def test_chi_square_p_value_is_accurate_near_the_expected_fit():
     assert result.p_value == pytest.approx(0.3711, abs=0.01)
 
 
+@pytest.mark.parametrize(
+    ("observed", "expected", "expected_p_value"),
+    [
+        ([10, 0], [5, 5], 0.00156540225800255),
+        ([10, 0, 0], [5, 2.5, 2.5], 0.006737946999085467),
+    ],
+)
+def test_chi_square_fallback_uses_accurate_low_degrees_of_freedom_tail(
+    observed, expected, expected_p_value
+):
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = False
+
+    result = analyzer.chi_square(observed, expected=expected)
+
+    assert result.statistic == pytest.approx(10.0)
+    assert result.p_value == pytest.approx(expected_p_value)
+
+
 def test_chi_square_accepts_expected_totals_with_floating_point_rounding():
     result = StatisticalAnalyzer().chi_square(
         [0, 0, 1], expected=[0.1, 0.2, 0.6999999999999999]
