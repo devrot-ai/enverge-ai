@@ -210,6 +210,20 @@ def _sample_standard_deviation(values: list[float]) -> float:
     return scale * math.sqrt(normalized_variance)
 
 
+def _difference_over_divisor(value_a: float, value_b: float, divisor: float) -> float:
+    """Divide a difference without overflowing when finite values have opposite signs."""
+    difference = value_a - value_b
+    if math.isfinite(difference):
+        return difference / divisor
+
+    scale = max(abs(value_a), abs(value_b), divisor)
+    scaled_divisor = divisor / scale
+    scaled_difference = value_a / scale - value_b / scale
+    if scaled_divisor == 0.0:
+        return math.copysign(math.inf, scaled_difference)
+    return scaled_difference / scaled_divisor
+
+
 class StatisticalAnalyzer:
     """Perform statistical analysis on experiment results.
 
@@ -344,7 +358,7 @@ class StatisticalAnalyzer:
             + ((n_b - 1) / degrees_of_freedom) * (std_b / std_scale) ** 2
         )
 
-        d = (mean_a - mean_b) / pooled_std
+        d = _difference_over_divisor(mean_a, mean_b, pooled_std)
         if not math.isfinite(d):
             return StatisticalResult(
                 test_name="cohens_d",
@@ -701,7 +715,7 @@ class StatisticalAnalyzer:
                 details={"error": "Zero standard error"},
             )
 
-        t_stat = (mean_a - mean_b) / se
+        t_stat = _difference_over_divisor(mean_a, mean_b, se)
         if not math.isfinite(t_stat):
             return StatisticalResult(
                 test_name="t-test",

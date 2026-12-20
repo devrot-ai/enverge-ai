@@ -211,10 +211,28 @@ def test_ttest_handles_large_finite_variance_in_welch_degrees_of_freedom():
     assert result.details["df"] == 2.0
 
 
+def test_ttest_handles_finite_statistic_when_opposite_mean_difference_overflows():
+    result = StatisticalAnalyzer().ttest(
+        [1.7e308, 1.69e308], [-1.69e308, -1.7e308]
+    )
+
+    assert result.statistic == pytest.approx(480, rel=0.01)
+    assert result.details["method"] == "manual_welch"
+
+
 def test_effect_size_handles_large_equal_finite_samples():
     result = StatisticalAnalyzer().effect_size([1e308, 1e308], [0.0, 0.0])
 
     assert result.details == {"error": "Pooled standard deviation must be greater than zero"}
+
+
+def test_effect_size_handles_finite_result_when_opposite_mean_difference_overflows():
+    result = StatisticalAnalyzer().effect_size(
+        [1.7e308, 1.69e308], [-1.69e308, -1.7e308]
+    )
+
+    assert result.statistic == pytest.approx(480, rel=0.01)
+    assert result.details["interpretation"] == "large"
 
 
 def test_effect_size_handles_large_mean_with_finite_variance_in_other_group():
