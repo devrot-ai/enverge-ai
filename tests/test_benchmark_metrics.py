@@ -280,6 +280,13 @@ def test_generate_report_is_strict_json_safe_for_non_finite_samples():
     json.dumps(report, allow_nan=False)
 
 
+def test_generate_report_does_not_claim_no_difference_when_analysis_fails():
+    report = StatisticalAnalyzer().generate_report([1.0, float("nan")], [2.0, 3.0])
+
+    assert "Sample values must all be finite" in report["summary"]
+    assert "No statistically significant difference detected" not in report["summary"]
+
+
 def test_confidence_interval_handles_confidence_close_to_one():
     result = StatisticalAnalyzer().confidence_interval(list(range(100)), confidence=0.9999999999999999)
 

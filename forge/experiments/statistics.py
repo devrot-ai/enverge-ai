@@ -663,7 +663,12 @@ class StatisticalAnalyzer:
         lines.append("## Statistical Analysis Summary")
         lines.append("")
 
-        if ttest_result.p_value < self.alpha:
+        analysis_incomplete = False
+        ttest_error = ttest_result.details.get("error")
+        if ttest_error:
+            lines.append(f"- **T-test**: Unavailable ({ttest_error})")
+            analysis_incomplete = True
+        elif ttest_result.p_value < self.alpha:
             lines.append(
                 f"- **T-test**: Statistically significant (t={ttest_result.statistic:.4f}, "
                 f"p={ttest_result.p_value:.4f})"
@@ -674,11 +679,18 @@ class StatisticalAnalyzer:
                 f"p={ttest_result.p_value:.4f})"
             )
 
-        interpretation = effect_result.details.get("interpretation", "unknown")
-        lines.append(f"- **Effect size**: Cohen's d = {effect_result.statistic:.4f} ({interpretation})")
+        effect_error = effect_result.details.get("error")
+        if effect_error:
+            lines.append(f"- **Effect size**: Unavailable ({effect_error})")
+            analysis_incomplete = True
+        else:
+            interpretation = effect_result.details.get("interpretation", "unknown")
+            lines.append(f"- **Effect size**: Cohen's d = {effect_result.statistic:.4f} ({interpretation})")
         lines.append("")
 
-        if ttest_result.significant and abs(effect_result.statistic) >= 0.5:
+        if analysis_incomplete:
+            lines.append("Conclusion: Statistical analysis is incomplete; no overall conclusion can be drawn.")
+        elif ttest_result.significant and abs(effect_result.statistic) >= 0.5:
             lines.append("Conclusion: There is a statistically significant difference between groups.")
         elif ttest_result.significant:
             lines.append(
