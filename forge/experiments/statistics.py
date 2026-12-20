@@ -601,23 +601,29 @@ class StatisticalAnalyzer:
         effect_result = self.effect_size(group_a, group_b)
         ci_a = self.confidence_interval(group_a)
         ci_b = self.confidence_interval(group_b)
-        std_a = _sample_standard_deviation(group_a) if len(group_a) >= 2 else 0.0
-        std_b = _sample_standard_deviation(group_b) if len(group_b) >= 2 else 0.0
+
+        def summarize_group(values: list[float], confidence_interval: StatisticalResult) -> dict[str, Any]:
+            if not values:
+                mean = std = 0
+            elif not _sample_values_are_finite(values):
+                mean = std = None
+            else:
+                sample_mean = _sample_mean(values)
+                sample_std = _sample_standard_deviation(values) if len(values) >= 2 else 0.0
+                mean = round(sample_mean, 4) if math.isfinite(sample_mean) else None
+                std = round(sample_std, 4) if math.isfinite(sample_std) else None
+
+            return {
+                "n": len(values),
+                "mean": mean,
+                "std": std,
+                "confidence_interval": confidence_interval.details,
+            }
 
         return {
             "groups": {
-                name_a: {
-                    "n": len(group_a),
-                    "mean": round(_sample_mean(group_a), 4) if group_a else 0,
-                    "std": round(std_a, 4) if math.isfinite(std_a) else None,
-                    "confidence_interval": ci_a.details,
-                },
-                name_b: {
-                    "n": len(group_b),
-                    "mean": round(_sample_mean(group_b), 4) if group_b else 0,
-                    "std": round(std_b, 4) if math.isfinite(std_b) else None,
-                    "confidence_interval": ci_b.details,
-                },
+                name_a: summarize_group(group_a, ci_a),
+                name_b: summarize_group(group_b, ci_b),
             },
             "tests": {
                 "ttest": ttest_result.to_dict(),
