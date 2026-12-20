@@ -345,6 +345,24 @@ def test_chi_square_rejects_non_finite_observed_frequencies(invalid_value):
     assert result.details == {"error": "Observed frequencies must all be finite"}
 
 
+def test_chi_square_rejects_unrepresentable_integer_frequency():
+    result = StatisticalAnalyzer().chi_square([10**400, 1])
+
+    assert result.details == {"error": "Observed frequencies must all be finite"}
+
+
+def test_chi_square_rejects_unrepresentable_integer_frequency_total():
+    result = StatisticalAnalyzer().chi_square([10**308, 10**308])
+
+    assert result.details == {"error": "Frequency totals must be finite"}
+
+
+def test_chi_square_rejects_unrepresentable_integer_expected_total():
+    result = StatisticalAnalyzer().chi_square([10, 10], expected=[10**308, 10**308])
+
+    assert result.details == {"error": "Frequency totals must be finite"}
+
+
 @pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), float("-inf")])
 def test_chi_square_rejects_non_finite_expected_frequencies(invalid_value):
     result = StatisticalAnalyzer().chi_square([1, 1], expected=[1, invalid_value])

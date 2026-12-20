@@ -190,6 +190,14 @@ def _sample_values_are_finite(*groups: list[float]) -> bool:
     return all(math.isfinite(value) for group in groups for value in group)
 
 
+def _is_finite_number(value: int | float) -> bool:
+    """Check whether a number can be represented as a finite float."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _sample_mean(values: list[float]) -> float:
     """Calculate a mean without overflowing while summing finite values."""
     scale = max(abs(value) for value in values)
@@ -485,7 +493,7 @@ class StatisticalAnalyzer:
                 details={"error": "No observed values"},
             )
 
-        if not all(math.isfinite(value) for value in observed):
+        if not all(_is_finite_number(value) for value in observed):
             return StatisticalResult(
                 test_name="chi_square",
                 details={"error": "Observed frequencies must all be finite"},
@@ -497,15 +505,21 @@ class StatisticalAnalyzer:
                 details={"error": "Observed frequencies must be non-negative"},
             )
 
-        if sum(observed) <= 0:
+        observed_total = sum(observed)
+        if observed_total <= 0:
             return StatisticalResult(
                 test_name="chi_square",
                 details={"error": "Observed frequencies must sum to more than zero"},
             )
 
+        if not _is_finite_number(observed_total):
+            return StatisticalResult(
+                test_name="chi_square",
+                details={"error": "Frequency totals must be finite"},
+            )
+
         if expected is None:
-            total = sum(observed)
-            expected = [total / len(observed)] * len(observed)
+            expected = [observed_total / len(observed)] * len(observed)
 
         if len(observed) != len(expected):
             return StatisticalResult(
@@ -519,7 +533,7 @@ class StatisticalAnalyzer:
                 details={"error": "At least 2 categories are required"},
             )
 
-        if not all(math.isfinite(value) for value in expected):
+        if not all(_is_finite_number(value) for value in expected):
             return StatisticalResult(
                 test_name="chi_square",
                 details={"error": "Expected frequencies must all be finite"},
@@ -531,9 +545,8 @@ class StatisticalAnalyzer:
                 details={"error": "Expected frequencies must be greater than zero"},
             )
 
-        observed_total = sum(observed)
         expected_total = sum(expected)
-        if not math.isfinite(observed_total) or not math.isfinite(expected_total):
+        if not _is_finite_number(expected_total):
             return StatisticalResult(
                 test_name="chi_square",
                 details={"error": "Frequency totals must be finite"},
