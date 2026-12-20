@@ -63,6 +63,17 @@ def test_proportion_confidence_interval_handles_empty_and_boundary_samples():
     assert all_passed["upper_bound"] == 1.0
 
 
+@pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, 1.1, float("nan"), float("inf"), float("-inf")])
+def test_statistical_analyzer_rejects_invalid_alpha(alpha):
+    with pytest.raises(ValueError, match="alpha must be a finite value between 0 and 1"):
+        StatisticalAnalyzer(alpha=alpha)
+
+
+@pytest.mark.parametrize("alpha", [0.001, 0.05, 0.5, 0.999])
+def test_statistical_analyzer_accepts_valid_alpha(alpha):
+    assert StatisticalAnalyzer(alpha=alpha).alpha == alpha
+
+
 @pytest.mark.parametrize(
     ("group_a", "group_b"),
     [([], [1.0, 2.0]), ([1.0], [1.0, 2.0]), ([1.0, 2.0], []), ([1.0, 2.0], [1.0])],

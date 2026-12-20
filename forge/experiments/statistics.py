@@ -160,6 +160,9 @@ class StatisticalAnalyzer:
         Args:
             alpha: Significance level for hypothesis tests.
         """
+        if not math.isfinite(alpha) or not 0.0 < alpha < 1.0:
+            raise ValueError("alpha must be a finite value between 0 and 1")
+
         self.alpha = alpha
         self._has_scipy = False
         try:
