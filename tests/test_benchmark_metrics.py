@@ -254,6 +254,15 @@ def test_chi_square_accepts_valid_frequencies():
     assert result.details == {"df": 1, "observed": [10, 10], "expected": [10, 10]}
 
 
+def test_chi_square_p_value_is_accurate_near_the_expected_fit():
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = False
+
+    result = analyzer.chi_square([12, 8], expected=[10, 10])
+
+    assert result.p_value == pytest.approx(0.3711, abs=0.01)
+
+
 def test_chi_square_accepts_expected_totals_with_floating_point_rounding():
     result = StatisticalAnalyzer().chi_square(
         [0, 0, 1], expected=[0.1, 0.2, 0.6999999999999999]
