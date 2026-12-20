@@ -8,6 +8,7 @@ when scipy is not available.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -189,10 +190,24 @@ def _sample_values_are_finite(*groups: list[float]) -> bool:
     return all(math.isfinite(value) for group in groups for value in group)
 
 
-def _sample_variance(values: list[float]) -> float:
-    """Calculate the unbiased sample variance."""
-    mean = sum(values) / len(values)
-    return sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+def _sample_mean(values: list[float]) -> float:
+    """Calculate a mean without overflowing while summing finite values."""
+    scale = max(abs(value) for value in values)
+    if scale == 0.0:
+        return 0.0
+    return scale * (math.fsum(value / scale for value in values) / len(values))
+
+
+def _sample_standard_deviation(values: list[float]) -> float:
+    """Calculate the sample standard deviation without squaring large values."""
+    scale = max(abs(value) for value in values)
+    if scale == 0.0:
+        return 0.0
+
+    normalized_values = [value / scale for value in values]
+    mean = math.fsum(normalized_values) / len(values)
+    normalized_variance = math.fsum((value - mean) ** 2 for value in normalized_values) / (len(values) - 1)
+    return scale * math.sqrt(normalized_variance)
 
 
 class StatisticalAnalyzer:
@@ -247,15 +262,23 @@ class StatisticalAnalyzer:
                 details={"error": "Sample values must all be finite"},
             )
 
-        variance_a = _sample_variance(group_a)
-        variance_b = _sample_variance(group_b)
-        if variance_a / len(group_a) + variance_b / len(group_b) == 0:
+        std_a = _sample_standard_deviation(group_a)
+        std_b = _sample_standard_deviation(group_b)
+        if not math.isfinite(std_a) or not math.isfinite(std_b):
+            return StatisticalResult(
+                test_name="t-test",
+                details={"error": "Sample standard deviation must be finite"},
+            )
+
+        if math.hypot(std_a / math.sqrt(len(group_a)), std_b / math.sqrt(len(group_b))) == 0:
             return StatisticalResult(
                 test_name="t-test",
                 details={"error": "Zero standard error"},
             )
 
-        if self._has_scipy:
+        scipy_safe_limit = math.sqrt(sys.float_info.max / (4 * (len(group_a) + len(group_b))))
+        sample_scale = max(max(abs(value) for value in group_a), max(abs(value) for value in group_b))
+        if self._has_scipy and sample_scale <= scipy_safe_limit:
             result = self._ttest_scipy(group_a, group_b, two_tailed)
         else:
             result = self._ttest_manual(group_a, group_b, two_tailed)
@@ -293,26 +316,40 @@ class StatisticalAnalyzer:
                 details={"error": "Sample values must all be finite"},
             )
 
-        mean_a = sum(group_a) / len(group_a)
-        mean_b = sum(group_b) / len(group_b)
+        mean_a = _sample_mean(group_a)
+        mean_b = _sample_mean(group_b)
 
-        var_a = _sample_variance(group_a)
-        var_b = _sample_variance(group_b)
+        std_a = _sample_standard_deviation(group_a)
+        std_b = _sample_standard_deviation(group_b)
+        if not math.isfinite(std_a) or not math.isfinite(std_b):
+            return StatisticalResult(
+                test_name="cohens_d",
+                details={"error": "Sample standard deviation must be finite"},
+            )
 
         n_a = len(group_a)
         n_b = len(group_b)
 
         # Pooled standard deviation
-        pooled_var = ((n_a - 1) * var_a + (n_b - 1) * var_b) / (n_a + n_b - 2)
-        if pooled_var <= 0:
+        degrees_of_freedom = n_a + n_b - 2
+        std_scale = max(std_a, std_b)
+        if std_scale == 0:
             return StatisticalResult(
                 test_name="cohens_d",
                 details={"error": "Pooled standard deviation must be greater than zero"},
             )
 
-        pooled_std = math.sqrt(pooled_var)
+        pooled_std = std_scale * math.sqrt(
+            ((n_a - 1) / degrees_of_freedom) * (std_a / std_scale) ** 2
+            + ((n_b - 1) / degrees_of_freedom) * (std_b / std_scale) ** 2
+        )
 
         d = (mean_a - mean_b) / pooled_std
+        if not math.isfinite(d):
+            return StatisticalResult(
+                test_name="cohens_d",
+                details={"error": "Effect size must be finite"},
+            )
 
         # Interpret effect size
         abs_d = abs(d)
@@ -375,9 +412,14 @@ class StatisticalAnalyzer:
             )
 
         n = len(values)
-        mean = sum(values) / n
+        mean = _sample_mean(values)
+        std = _sample_standard_deviation(values)
+        if not math.isfinite(std):
+            return StatisticalResult(
+                test_name="confidence_interval",
+                details={"error": "Sample standard deviation must be finite"},
+            )
 
-        std = math.sqrt(sum((x - mean) ** 2 for x in values) / (n - 1))
         se = std / math.sqrt(n)
 
         # Use a normal approximation for large samples and Student's t otherwise.
@@ -389,6 +431,11 @@ class StatisticalAnalyzer:
         margin = z * se
         ci_lower = mean - margin
         ci_upper = mean + margin
+        if not all(math.isfinite(value) for value in (mean, std, se, margin, ci_lower, ci_upper)):
+            return StatisticalResult(
+                test_name="confidence_interval",
+                details={"error": "Confidence interval must be finite"},
+            )
 
         return StatisticalResult(
             test_name="confidence_interval",
@@ -540,33 +587,21 @@ class StatisticalAnalyzer:
         effect_result = self.effect_size(group_a, group_b)
         ci_a = self.confidence_interval(group_a)
         ci_b = self.confidence_interval(group_b)
+        std_a = _sample_standard_deviation(group_a) if len(group_a) >= 2 else 0.0
+        std_b = _sample_standard_deviation(group_b) if len(group_b) >= 2 else 0.0
 
         return {
             "groups": {
                 name_a: {
                     "n": len(group_a),
-                    "mean": round(sum(group_a) / len(group_a), 4) if group_a else 0,
-                    "std": round(
-                        (
-                            math.sqrt(sum((x - sum(group_a) / len(group_a)) ** 2 for x in group_a) / (len(group_a) - 1))
-                            if len(group_a) >= 2
-                            else 0
-                        ),
-                        4,
-                    ),
+                    "mean": round(_sample_mean(group_a), 4) if group_a else 0,
+                    "std": round(std_a, 4) if math.isfinite(std_a) else None,
                     "confidence_interval": ci_a.details,
                 },
                 name_b: {
                     "n": len(group_b),
-                    "mean": round(sum(group_b) / len(group_b), 4) if group_b else 0,
-                    "std": round(
-                        (
-                            math.sqrt(sum((x - sum(group_b) / len(group_b)) ** 2 for x in group_b) / (len(group_b) - 1))
-                            if len(group_b) >= 2
-                            else 0
-                        ),
-                        4,
-                    ),
+                    "mean": round(_sample_mean(group_b), 4) if group_b else 0,
+                    "std": round(std_b, 4) if math.isfinite(std_b) else None,
                     "confidence_interval": ci_b.details,
                 },
             },
@@ -652,13 +687,12 @@ class StatisticalAnalyzer:
         two_tailed: bool = True,
     ) -> StatisticalResult:
         """Manual t-test calculation (Welch's t-test)."""
-        mean_a = sum(group_a) / len(group_a)
-        mean_b = sum(group_b) / len(group_b)
+        mean_a = _sample_mean(group_a)
+        mean_b = _sample_mean(group_b)
 
-        var_a = _sample_variance(group_a)
-        var_b = _sample_variance(group_b)
-
-        se = math.sqrt(var_a / len(group_a) + var_b / len(group_b))
+        std_component_a = _sample_standard_deviation(group_a) / math.sqrt(len(group_a))
+        std_component_b = _sample_standard_deviation(group_b) / math.sqrt(len(group_b))
+        se = math.hypot(std_component_a, std_component_b)
         if se == 0:
             return StatisticalResult(
                 test_name="t-test",
@@ -668,11 +702,19 @@ class StatisticalAnalyzer:
             )
 
         t_stat = (mean_a - mean_b) / se
+        if not math.isfinite(t_stat):
+            return StatisticalResult(
+                test_name="t-test",
+                details={"error": "T statistic must be finite"},
+            )
 
         # Welch-Satterthwaite degrees of freedom
-        num = (var_a / len(group_a) + var_b / len(group_b)) ** 2
-        den = (var_a / len(group_a)) ** 2 / (len(group_a) - 1) + (var_b / len(group_b)) ** 2 / (len(group_b) - 1)
-        df = num / den if den > 0 else len(group_a) + len(group_b) - 2
+        standard_error_scale = max(std_component_a, std_component_b)
+        scaled_a = (std_component_a / standard_error_scale) ** 2
+        scaled_b = (std_component_b / standard_error_scale) ** 2
+        numerator = (scaled_a + scaled_b) ** 2
+        denominator = scaled_a**2 / (len(group_a) - 1) + scaled_b**2 / (len(group_b) - 1)
+        df = numerator / denominator if denominator > 0 else len(group_a) + len(group_b) - 2
 
         # Approximate p-value using t-distribution approximation
         p_value = self._t_distribution_p_value(abs(t_stat), df)

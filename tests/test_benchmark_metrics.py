@@ -168,6 +168,92 @@ def test_confidence_interval_rejects_single_sample():
     assert result.details == {"error": "At least 2 samples are required"}
 
 
+def test_confidence_interval_handles_large_equal_finite_samples():
+    result = StatisticalAnalyzer().confidence_interval([1e308, 1e308])
+
+    assert result.statistic == 1e308
+    assert result.details["std"] == 0
+    assert result.details["ci_lower"] == 1e308
+    assert result.details["ci_upper"] == 1e308
+
+
+def test_confidence_interval_handles_large_finite_spread():
+    result = StatisticalAnalyzer().confidence_interval([1e200, -1e200])
+
+    assert result.statistic == 0.0
+    assert result.details["std"] == pytest.approx(1.4142135623730951e200)
+    assert result.details["ci_lower"] < 0 < result.details["ci_upper"]
+
+
+def test_ttest_handles_large_equal_finite_samples():
+    analyzer = StatisticalAnalyzer()
+    analyzer._has_scipy = False
+
+    result = analyzer.ttest([1e308, 1e308], [0.0, 0.0])
+
+    assert result.details == {"error": "Zero standard error"}
+
+
+def test_ttest_handles_large_mean_with_finite_variance_in_other_group():
+    result = StatisticalAnalyzer().ttest([1e307] * 20, list(range(20)))
+
+    assert result.statistic > 1e300
+    assert result.p_value == 0.0
+    assert result.details["df"] == 19.0
+    assert result.details["method"] == "manual_welch"
+
+
+def test_ttest_handles_large_finite_variance_in_welch_degrees_of_freedom():
+    result = StatisticalAnalyzer().ttest([1e200, -1e200], [1e200, -1e200])
+
+    assert result.statistic == 0.0
+    assert result.p_value == 1.0
+    assert result.details["df"] == 2.0
+
+
+def test_effect_size_handles_large_equal_finite_samples():
+    result = StatisticalAnalyzer().effect_size([1e308, 1e308], [0.0, 0.0])
+
+    assert result.details == {"error": "Pooled standard deviation must be greater than zero"}
+
+
+def test_effect_size_handles_large_mean_with_finite_variance_in_other_group():
+    result = StatisticalAnalyzer().effect_size([1e307] * 20, list(range(20)))
+
+    assert result.statistic > 1e300
+
+
+def test_effect_size_handles_large_finite_spread():
+    result = StatisticalAnalyzer().effect_size([1e200, -1e200], [1e200, -1e200])
+
+    assert result.statistic == 0.0
+    assert result.details["pooled_std"] == pytest.approx(1.4142135623730951e200)
+
+
+def test_generate_report_handles_large_equal_finite_samples():
+    report = StatisticalAnalyzer().generate_report([1e308, 1e308], [0.0, 0.0])
+
+    assert report["groups"]["Group A"]["mean"] == 1e308
+    assert report["groups"]["Group A"]["std"] == 0
+
+
+def test_generate_report_handles_large_finite_spread():
+    report = StatisticalAnalyzer().generate_report([1e200, -1e200], [1e200, -1e200])
+
+    assert report["groups"]["Group A"]["mean"] == 0.0
+    assert report["groups"]["Group A"]["std"] == pytest.approx(1.4142135623730951e200)
+    assert report["tests"]["ttest"]["statistic"] == 0.0
+
+
+def test_generate_report_does_not_emit_unrepresentable_standard_deviation():
+    report = StatisticalAnalyzer().generate_report([1.7e308, -1.7e308], [1.0, 2.0])
+
+    assert report["groups"]["Group A"]["std"] is None
+    assert report["groups"]["Group A"]["confidence_interval"] == {
+        "error": "Sample standard deviation must be finite"
+    }
+
+
 def test_confidence_interval_handles_confidence_close_to_one():
     result = StatisticalAnalyzer().confidence_interval(list(range(100)), confidence=0.9999999999999999)
 
