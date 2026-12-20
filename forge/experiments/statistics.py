@@ -185,17 +185,17 @@ def _student_t_critical_value(confidence: float, degrees_of_freedom: int) -> flo
     return (lower + upper) / 2.0
 
 
-def _sample_values_are_finite(*groups: list[float]) -> bool:
-    """Check that every sample value is finite."""
-    return all(math.isfinite(value) for group in groups for value in group)
-
-
 def _is_finite_number(value: int | float) -> bool:
     """Check whether a number can be represented as a finite float."""
     try:
         return math.isfinite(value)
     except OverflowError:
         return False
+
+
+def _sample_values_are_finite(*groups: list[float]) -> bool:
+    """Check that every sample value is finite."""
+    return all(_is_finite_number(value) for group in groups for value in group)
 
 
 def _sample_mean(values: list[float]) -> float:

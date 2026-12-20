@@ -314,6 +314,30 @@ def test_confidence_interval_rejects_non_finite_samples(invalid_value):
     assert result.details == {"error": "Sample values must all be finite"}
 
 
+def test_statistical_analyzer_rejects_unrepresentable_integer_samples():
+    analyzer = StatisticalAnalyzer()
+    oversized_value = 10**400
+
+    results = (
+        analyzer.ttest([oversized_value, oversized_value], [0.0, 1.0]),
+        analyzer.effect_size([oversized_value, oversized_value], [0.0, 1.0]),
+        analyzer.confidence_interval([oversized_value, oversized_value]),
+    )
+
+    assert all(result.details == {"error": "Sample values must all be finite"} for result in results)
+
+
+def test_generate_report_handles_unrepresentable_integer_samples():
+    oversized_value = 10**400
+    report = StatisticalAnalyzer().generate_report(
+        [oversized_value, oversized_value], [0.0, 1.0]
+    )
+
+    assert report["groups"]["Group A"]["mean"] is None
+    assert report["groups"]["Group A"]["std"] is None
+    json.dumps(report, allow_nan=False)
+
+
 def test_chi_square_rejects_negative_observed_frequencies():
     result = StatisticalAnalyzer().chi_square([-1, 3])
 
