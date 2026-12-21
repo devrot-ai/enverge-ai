@@ -103,3 +103,26 @@ jobs:
       - name: Stop RustFS
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+  training-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_HUB_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install training dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,training]"
+
+      - name: Verify real trainer weight updates
+        run: pytest tests/test_training_data.py -m integration -v --tb=short
