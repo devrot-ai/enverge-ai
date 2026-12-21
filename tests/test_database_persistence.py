@@ -116,6 +116,27 @@ def test_database_url_supports_sqlite_paths_and_postgresql_urls(tmp_path):
     assert get_database_url(tmp_path / "forgelab.db").startswith("sqlite:")
 
 
+def test_postgresql_engine_uses_a_bounded_connection_timeout(monkeypatch):
+    from forge.db import models
+
+    captured = {}
+    engine = object()
+
+    def create_engine(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return engine
+
+    monkeypatch.setattr(models, "_engines", {})
+    monkeypatch.setattr(models, "create_engine", create_engine)
+    monkeypatch.delenv("FORGELAB_DATABASE_CONNECT_TIMEOUT_SECONDS", raising=False)
+
+    assert models.get_engine("postgresql+psycopg://user:pass@db/forgelab") is engine
+
+    assert captured["connect_args"]["connect_timeout"] == 3
+    assert captured["pool_pre_ping"] is True
+
+
 def test_alembic_revision_sources_are_packaged():
     versions = files("forge.db.migrations.versions")
 

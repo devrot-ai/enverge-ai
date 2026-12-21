@@ -285,7 +285,13 @@ def get_engine(db_path: str | os.PathLike[str] | None = None) -> Engine:
         parsed_url = make_url(url)
         if parsed_url.get_backend_name() == "sqlite" and parsed_url.database not in (None, ":memory:"):
             Path(parsed_url.database).expanduser().parent.mkdir(parents=True, exist_ok=True)
-        _engines[url] = create_engine(url, echo=False)
+        engine_options: dict[str, Any] = {"echo": False, "pool_pre_ping": True}
+        if parsed_url.get_backend_name() == "postgresql":
+            connect_timeout = int(os.environ.get("FORGELAB_DATABASE_CONNECT_TIMEOUT_SECONDS", "3"))
+            if connect_timeout < 1:
+                raise ValueError("FORGELAB_DATABASE_CONNECT_TIMEOUT_SECONDS must be a positive integer")
+            engine_options["connect_args"] = {"connect_timeout": connect_timeout}
+        _engines[url] = create_engine(url, **engine_options)
     return _engines[url]
 
 

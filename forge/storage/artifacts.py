@@ -137,16 +137,33 @@ class S3ArtifactStore:
                 from botocore.config import Config
             except ImportError as exc:
                 raise RuntimeError("S3 storage requires boto3; install ForgeLab's storage dependencies") from exc
-            client = boto3.client(
-                "s3",
-                endpoint_url=endpoint_url,
-                region_name=region_name,
-                aws_access_key_id=access_key_id,
-                aws_secret_access_key=secret_access_key,
-                config=Config(s3={"addressing_style": "path"}) if endpoint_url else None,
-            )
+            connect_timeout = int(os.environ.get("FORGELAB_S3_CONNECT_TIMEOUT_SECONDS", "2"))
+            read_timeout = int(os.environ.get("FORGELAB_S3_READ_TIMEOUT_SECONDS", "3"))
+            if connect_timeout < 1 or read_timeout < 1:
+                raise ValueError("S3 readiness timeouts must be positive integers")
+
+            session = boto3.session.Session()
+            client_options = {
+                "endpoint_url": endpoint_url,
+                "region_name": region_name,
+                "aws_access_key_id": access_key_id,
+                "aws_secret_access_key": secret_access_key,
+            }
+            client_config = Config(s3={"addressing_style": "path"}) if endpoint_url else None
+            client = session.client("s3", **client_options, config=client_config)
+            readiness_options: dict[str, Any] = {
+                "connect_timeout": connect_timeout,
+                "read_timeout": read_timeout,
+                "retries": {"total_max_attempts": 1},
+            }
+            if endpoint_url:
+                readiness_options["s3"] = {"addressing_style": "path"}
+            readiness_client = session.client("s3", **client_options, config=Config(**readiness_options))
+        else:
+            readiness_client = client
         self.bucket = bucket
         self.client = client
+        self._readiness_client = readiness_client
 
     def ensure_bucket_exists(self) -> None:
         """Create the configured bucket if it is missing and credentials permit it."""
@@ -165,7 +182,7 @@ class S3ArtifactStore:
         return _safe_key(key)
 
     def check_readiness(self) -> None:
-        self.client.head_bucket(Bucket=self.bucket)
+        self._readiness_client.head_bucket(Bucket=self.bucket)
 
     def artifact_uri(self, key: str) -> str:
         return f"s3://{self.bucket}/{self._key(key)}"

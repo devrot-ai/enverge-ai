@@ -213,6 +213,7 @@ Environment variables:
 | Variable | Default | Description |
 |---|---|---|
 | `FORGELAB_DATABASE_URL` | `sqlite:///./forgelab.db` | Database connection URL |
+| `FORGELAB_DATABASE_CONNECT_TIMEOUT_SECONDS` | `3` | PostgreSQL connection timeout in seconds |
 | `FORGELAB_ARTIFACT_STORE` | `local` | Artifact backend (`local` or `s3`) |
 | `FORGELAB_ARTIFACT_DIR` | `./artifacts` | Local artifact-store root |
 | `FORGELAB_S3_BUCKET` | | Bucket for S3-compatible artifacts |
@@ -220,6 +221,8 @@ Environment variables:
 | `FORGELAB_S3_REGION` | `us-east-1` | S3 region |
 | `FORGELAB_S3_ACCESS_KEY_ID` | | Optional explicit S3 access key; otherwise use the AWS credential chain |
 | `FORGELAB_S3_SECRET_ACCESS_KEY` | | Optional explicit S3 secret key; otherwise use the AWS credential chain |
+| `FORGELAB_S3_CONNECT_TIMEOUT_SECONDS` | `2` | Readiness-only S3 connection timeout in seconds |
+| `FORGELAB_S3_READ_TIMEOUT_SECONDS` | `3` | Readiness-only S3 response timeout in seconds |
 | `FORGELAB_REDIS_URL` | | Redis URL for durable background jobs; absent means `/runs` uses its local fallback |
 | `FORGELAB_JOB_QUEUE` | `forgelab` | RQ agent-run queue name |
 | `FORGELAB_TRAINING_QUEUE` | `forgelab-training` | RQ queue for model-training jobs |

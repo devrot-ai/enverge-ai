@@ -75,6 +75,24 @@ def test_s3_store_round_trips_directories_and_files(tmp_path):
     assert store.read_bytes("runs/run-2/result.json") == b'{"ok": true}'
 
 
+def test_s3_client_uses_bounded_network_timeouts(monkeypatch):
+    monkeypatch.setenv("FORGELAB_S3_CONNECT_TIMEOUT_SECONDS", "2")
+    monkeypatch.setenv("FORGELAB_S3_READ_TIMEOUT_SECONDS", "4")
+    store = S3ArtifactStore(
+        "forge-test",
+        endpoint_url="https://s3.example.invalid",
+        access_key_id="test-access-key",
+        secret_access_key="test-secret-key",
+    )
+
+    config = store._readiness_client.meta.config
+
+    assert store.client is not store._readiness_client
+    assert config.connect_timeout == 2
+    assert config.read_timeout == 4
+    assert config.retries["total_max_attempts"] == 1
+
+
 def test_s3_bucket_initializer_creates_only_missing_bucket():
     class BucketClient:
         def __init__(self):
