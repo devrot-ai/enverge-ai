@@ -50,7 +50,9 @@ def run_in_sandbox(
         raise SandboxError(f"Workspace directory does not exist: {workspace}")
 
     sandbox_policy = policy or sandbox_policy_from_config()
-    effective_timeout = sandbox_policy.timeout_seconds if timeout is None else min(timeout, sandbox_policy.timeout_seconds)
+    effective_timeout = (
+        sandbox_policy.timeout_seconds if timeout is None else min(timeout, sandbox_policy.timeout_seconds)
+    )
     executor = SandboxExecutor(policy=sandbox_policy)
     try:
         executor.create(
@@ -58,7 +60,7 @@ def run_in_sandbox(
             read_only_mounts=read_only_mounts,
             environment=environment,
         )
-        return executor.execute(command, timeout=effective_timeout)
+        return executor.execute(list(command), timeout=effective_timeout)
     finally:
         executor.cleanup()
 

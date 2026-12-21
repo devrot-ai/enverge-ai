@@ -55,8 +55,8 @@ class RuleBasedAgent(BaseAgent):
     def __init__(
         self,
         config: AgentConfig,
-        rules: list[RepairRule] = None,
-        rules_file: str = None,
+        rules: list[RepairRule] | None = None,
+        rules_file: str | None = None,
     ):
         super().__init__(config)
         self.rules: list[RepairRule] = rules or []

@@ -148,12 +148,13 @@ class TestAlembicMigrations:
         alembic_ini = Path(__file__).parent.parent / "alembic.ini"
         assert alembic_ini.exists()
 
-    def test_migration_env_py_imports_models(self):
-        """Should import Base from forge.db.models."""
+    def test_migration_env_wrapper_uses_packaged_models(self):
+        """The repository Alembic environment delegates to packaged metadata."""
         env_py = Path(__file__).parent.parent / "migrations" / "env.py"
-        content = env_py.read_text()
-        assert "from forge.db.models import Base" in content
-        assert "target_metadata = Base.metadata" in content
+        packaged_env = Path(__file__).parent.parent / "forge" / "db" / "migrations" / "env.py"
+        assert "run_path" in env_py.read_text()
+        assert "from forge.db.models import Base" in packaged_env.read_text()
+        assert "target_metadata = Base.metadata" in packaged_env.read_text()
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +222,7 @@ class TestDatabaseModels:
         from forge.db.models import SCHEMA_VERSION
 
         assert isinstance(SCHEMA_VERSION, str)
-        assert SCHEMA_VERSION == "1.0"
+        assert SCHEMA_VERSION == "2.0"
 
     def test_init_db_creates_tables(self):
         """init_db should create all tables."""

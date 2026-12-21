@@ -134,15 +134,18 @@ class ExperimentManager:
         Returns:
             The experiment ID.
         """
-        self._experiments[config.experiment_id] = config
-        self._runs[config.experiment_id] = []
-        self._started_at[config.experiment_id] = datetime.utcnow().isoformat()
-        self._finished_at[config.experiment_id] = None
+        experiment_id = config.experiment_id
+        if experiment_id is None:
+            experiment_id = generate_id("exp-")
+            config.experiment_id = experiment_id
+        self._experiments[experiment_id] = config
+        self._runs[experiment_id] = []
+        self._started_at[experiment_id] = datetime.utcnow().isoformat()
+        self._finished_at[experiment_id] = None
         logger.info(
-            f"Created experiment {config.experiment_id}: {config.name} "
-            f"(strategy={config.curriculum_strategy.value})"
+            f"Created experiment {experiment_id}: {config.name} " f"(strategy={config.curriculum_strategy.value})"
         )
-        return config.experiment_id
+        return experiment_id
 
     def add_run(self, experiment_id: str, run: ExperimentRun) -> None:
         """Add a run result to an experiment.
@@ -391,8 +394,9 @@ class ExperimentManager:
     @staticmethod
     def _status_value(status) -> str:
         """Extract string value from RunStatus enum or string."""
-        if hasattr(status, "value"):
-            return status.value
+        value = getattr(status, "value", None)
+        if isinstance(value, str):
+            return value
         return str(status)
 
 

@@ -7,6 +7,7 @@ to show what changes the agent made.
 from __future__ import annotations
 
 import difflib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -205,7 +206,7 @@ class DiffViewer:
 
         return file_diff
 
-    def _parse_unified_diff(self, diff_lines: list[str], filename: str) -> list[DiffHunk]:
+    def _parse_unified_diff(self, diff_lines: Iterable[str], filename: str) -> list[DiffHunk]:
         """Parse unified diff output into structured hunks.
 
         Args:
@@ -254,7 +255,7 @@ class DiffViewer:
 
         return hunks
 
-    def _get_files(self, directory: Path, patterns: list[str] | None = None) -> set:
+    def _get_files(self, directory: Path, patterns: list[str] | None = None) -> set[str]:
         """Get all files in a directory, optionally filtered by patterns.
 
         Args:
@@ -264,7 +265,7 @@ class DiffViewer:
         Returns:
             Set of relative file paths.
         """
-        files = set()
+        files: set[str] = set()
         if not directory.exists():
             return files
 

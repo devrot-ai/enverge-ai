@@ -205,7 +205,7 @@ class AutoScaler:
             self._history.clear()
             return
 
-        keys_to_remove = []
+        keys_to_remove: list[tuple[str, str]] = []
         for key in self._history:
             a, t = key
             if agent_type and a == agent_type:
@@ -217,7 +217,9 @@ class AutoScaler:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize state to dictionary."""
-        return {key: value for key, value in self._history.items()}
+        return {
+            f"{agent_type},{template_name}": history for (agent_type, template_name), history in self._history.items()
+        }
 
     def from_dict(self, data: dict[str, Any]) -> None:
         """Load state from dictionary.
@@ -225,4 +227,9 @@ class AutoScaler:
         Args:
             data: Serialized state.
         """
-        self._history = {tuple(key.split(",", 1)): value for key, value in data.items()}
+        history: dict[tuple[str, str], list[bool]] = {}
+        for key, value in data.items():
+            parts = key.split(",", 1)
+            if len(parts) == 2 and isinstance(value, list) and all(isinstance(item, bool) for item in value):
+                history[(parts[0], parts[1])] = value
+        self._history = history

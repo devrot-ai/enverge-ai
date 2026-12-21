@@ -261,7 +261,7 @@ class EvaluationReport:
 
         # Failure category analysis
         if stats.failure_categories:
-            most_common = max(stats.failure_categories, key=stats.failure_categories.get)
+            most_common = max(stats.failure_categories, key=lambda category: stats.failure_categories[category])
             count = stats.failure_categories[most_common]
             if count > stats.total_runs * 0.3:
                 recommendations.append(

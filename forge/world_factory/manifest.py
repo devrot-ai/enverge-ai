@@ -23,7 +23,10 @@ def read_manifest(world_dir: Path) -> dict[str, Any] | None:
     manifest_path = world_dir / ".forgelab_manifest.json"
     if not manifest_path.exists():
         return None
-    return json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text())
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Manifest at {manifest_path} must contain a JSON object")
+    return manifest
 
 
 def write_manifest(world_dir: Path, manifest: dict[str, Any]) -> None:

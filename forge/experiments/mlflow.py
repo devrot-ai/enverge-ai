@@ -56,7 +56,7 @@ class MLflowTracker:
         """
         self.tracking_uri = tracking_uri or os.environ.get("FORGELAB_MLFLOW_TRACKING_URI")
         self._mlflow_available = False
-        self._mlflow = None
+        self._mlflow: Any = None
         self._current_run_id = ""
         self._current_experiment_id = ""
         self._metrics: dict[str, float] = {}

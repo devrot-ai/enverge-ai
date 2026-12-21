@@ -196,12 +196,12 @@ def _register_builtin_agents() -> None:
 
     # OpenAIAgent (optional, requires openai package)
     try:
-        from forge.agents.openai_compatible import OpenAIAgent
+        from forge.agents.openai_compatible import OpenAICompatibleAgent
 
         register_agent(
             "openai_compatible",
-            lambda config: OpenAIAgent(config),
-            OpenAIAgent,
+            lambda config: OpenAICompatibleAgent(config),
+            OpenAICompatibleAgent,
         )
     except ImportError:
         pass

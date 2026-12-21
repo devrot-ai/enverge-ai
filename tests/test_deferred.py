@@ -10,6 +10,8 @@ Tests for:
 - K8SSandboxManager
 """
 
+import sys
+
 
 class TestClaudeAgent:
     """Test ClaudeAgent initialization and graceful fallback."""
@@ -170,8 +172,9 @@ class TestTRLTrainer:
 
         assert TRLTrainer is not None
 
-    def test_trl_trainer_no_trl(self):
+    def test_trl_trainer_no_trl(self, monkeypatch):
         """TRLTrainer degrades gracefully without TRL."""
+        monkeypatch.setitem(sys.modules, "trl", None)
         from forge.training.trl_integration import TRLTrainer
 
         trainer = TRLTrainer()
@@ -196,8 +199,9 @@ class TestTRLTrainer:
         assert samples[0].prompt.startswith("Fix the following bug")
         assert samples[0].reward == 1.0
 
-    def test_trl_trainer_status(self):
+    def test_trl_trainer_status(self, monkeypatch):
         """TRLTrainer returns status."""
+        monkeypatch.setitem(sys.modules, "trl", None)
         from forge.training.trl_integration import TRLTrainer
 
         trainer = TRLTrainer()

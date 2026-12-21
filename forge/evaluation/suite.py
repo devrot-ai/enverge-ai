@@ -9,9 +9,11 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from forge.core.schemas import TaskSpec
+from forge.agents.registry import get_registry
+from forge.core.schemas import AgentConfig, TaskSpec
 from forge.evaluation.benchmark import BenchmarkReport, BenchmarkRunner
 from forge.world_factory.templates import list_templates
 
@@ -108,8 +110,9 @@ def run_benchmark(
     Returns:
         BenchmarkReport with results.
     """
-    runner = BenchmarkRunner()
-    report = runner.run(suite.tasks, agent_type)
+    agent = get_registry().create(AgentConfig(agent_type=agent_type))
+    runner = BenchmarkRunner(agent)
+    report = runner.run(suite.tasks, Path("runs/benchmarks"))
 
     # Compare against baseline
     baseline = suite.get_baseline(agent_type)

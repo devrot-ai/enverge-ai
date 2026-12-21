@@ -1,8 +1,8 @@
 """FastAPI application for ForgeLab.
 
 Provides REST API endpoints for worlds, tasks, runs, curriculum,
-experiments, and metrics.  Long-running agent executions are handled
-as background tasks so the API doesn't block.
+experiments, and metrics. Long-running agent executions are handled by a
+separate worker so the API doesn't block.
 """
 
 from __future__ import annotations
@@ -10,13 +10,18 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from redis import Redis
+from sqlalchemy import text, update
+from sqlalchemy.engine import CursorResult
 
 from forge import __version__
 from forge.agents.mock_agent import MockAgent
@@ -31,37 +36,70 @@ from forge.curriculum.selector import CurriculumSelector
 from forge.db.models import (
     CurriculumRecord,
     ExperimentRecord,
+    JobRecord,
     RunRecord,
     TaskRecord,
     WorldRecord,
+    get_configured_database_url,
     get_session,
     init_db,
 )
 from forge.diagnosis.classifier import FailureClassifier
 from forge.experiments.manager import ExperimentConfig, ExperimentManager
 from forge.runner.orchestrator import RunOrchestrator
+from forge.storage.artifacts import create_artifact_store
 from forge.task_factory.generator import TaskGenerator
 from forge.validators.world_validator import TaskValidator, WorldValidator
 from forge.world_factory.generator import WorldGenerator
 
 logger = logging.getLogger(__name__)
 
+
+class AgentRunJobRequest(BaseModel):
+    task_id: str = Field(min_length=1)
+    agent_id: str = Field(default="mock-success", min_length=1, max_length=128)
+    experiment_id: str | None = None
+    max_attempts: int = Field(default=3, ge=1, le=5)
+
+
+class TrainingPreferencePair(BaseModel):
+    preferred_run_id: str = Field(min_length=1)
+    rejected_run_id: str = Field(min_length=1)
+
+
+class TrainingJobRequest(BaseModel):
+    algorithm: Literal["grpo", "sft", "dpo"] = "grpo"
+    run_ids: list[str] = Field(default_factory=list, max_length=1000)
+    preferences: list[TrainingPreferencePair] = Field(default_factory=list, max_length=1000)
+    held_out_task_ids: list[str] = Field(default_factory=list, max_length=1000)
+    model_name: str | None = Field(default=None, min_length=1, max_length=256)
+    model_revision: str | None = Field(default=None, min_length=1, max_length=128)
+    learning_rate: float = Field(default=1e-5, gt=0, le=0.1, allow_inf_nan=False)
+    max_steps: int = Field(default=10, ge=1, le=10000)
+    num_generations: int = Field(default=2, ge=2, le=8)
+    max_prompt_length: int = Field(default=512, ge=8, le=8192)
+    max_completion_length: int = Field(default=256, ge=1, le=8192)
+    seed: int = Field(default=42, ge=0, le=2**31 - 1)
+    max_attempts: int = Field(default=1, ge=1, le=3)
+
+
 # ---------------------------------------------------------------------------
 # App state
 # ---------------------------------------------------------------------------
 
-DB_PATH = os.environ.get("FORGELAB_DB", "forgelab.db")
 BASE_DIR = Path(os.environ.get("FORGELAB_BASE_DIR", str(Path.cwd())))
+DATABASE_URL = get_configured_database_url(BASE_DIR)
 
 # Initialize database
-init_db(str(BASE_DIR / DB_PATH))
+init_db(DATABASE_URL)
 
 # Component instances
-world_generator = WorldGenerator(output_dir=str(BASE_DIR / "worlds"))
+artifact_store = create_artifact_store(BASE_DIR)
+world_generator = WorldGenerator(output_dir=str(BASE_DIR / "worlds"), artifact_store=artifact_store)
 task_generator = TaskGenerator()
 world_validator = WorldValidator()
 task_validator = TaskValidator()
-orchestrator = RunOrchestrator(artifacts_dir=str(BASE_DIR / "runs"))
+orchestrator = RunOrchestrator(artifacts_dir=str(BASE_DIR / "runs"), artifact_store=artifact_store)
 classifier = FailureClassifier()
 curriculum_selector = CurriculumSelector()
 experiment_manager = ExperimentManager()
@@ -83,6 +121,181 @@ async def health():
     return {"status": "ok", "version": __version__}
 
 
+@app.get("/ready")
+def readiness() -> JSONResponse:
+    checks: dict[str, str] = {}
+
+    try:
+        session = get_session(DATABASE_URL)
+        try:
+            session.execute(text("SELECT 1"))
+        finally:
+            session.close()
+        checks["database"] = "ok"
+    except Exception:
+        checks["database"] = "error"
+
+    redis_url = os.environ.get("FORGELAB_REDIS_URL") or os.environ.get("FORGELAB_DEMO_REDIS_URL")
+    if redis_url:
+        redis_client = None
+        try:
+            redis_client = Redis.from_url(redis_url, socket_connect_timeout=1, socket_timeout=1)
+            redis_client.ping()
+            checks["queue"] = "ok"
+        except Exception:
+            checks["queue"] = "error"
+        finally:
+            if redis_client is not None:
+                try:
+                    redis_client.close()
+                except Exception:
+                    checks["queue"] = "error"
+    else:
+        checks["queue"] = "not_configured"
+
+    try:
+        artifact_store.check_readiness()
+        checks["artifacts"] = "ok"
+    except Exception:
+        checks["artifacts"] = "error"
+
+    ready = all(status != "error" for status in checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ready" if ready else "not_ready", "version": __version__, "checks": checks},
+    )
+
+
+def _world_spec_from_record(record: WorldRecord) -> WorldSpec:
+    metadata = json.loads(record.metadata_json) if record.metadata_json else {}
+    metadata["world_dir"] = record.world_dir or metadata.get("world_dir", "")
+    return WorldSpec(
+        world_id=record.world_id,
+        world_type=record.world_type,
+        template_name=record.template_name,
+        template_version=record.template_version,
+        mutation_id=record.mutation_id,
+        seed=record.seed,
+        metadata=metadata,
+    )
+
+
+def _submit_agent_run_job(request: AgentRunJobRequest) -> dict[str, str]:
+    session = get_session(DATABASE_URL)
+    try:
+        task_record = session.query(TaskRecord).filter_by(task_id=request.task_id).first()
+        if not task_record:
+            raise HTTPException(status_code=404, detail=f"Task {request.task_id} not found")
+        world_record = session.query(WorldRecord).filter_by(world_id=task_record.world_id).first()
+        if not world_record:
+            raise HTTPException(status_code=404, detail=f"World {task_record.world_id} not found")
+
+        job_id = f"job-{uuid.uuid4().hex[:12]}"
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
+        queue_job_id = f"{job_id}-attempt-1"
+        payload = {
+            "run_id": run_id,
+            "task_id": request.task_id,
+            "agent_id": request.agent_id,
+            "experiment_id": request.experiment_id,
+        }
+        session.add(
+            RunRecord(
+                run_id=run_id,
+                task_id=request.task_id,
+                agent_id=request.agent_id,
+                experiment_id=request.experiment_id,
+                status=RunStatus.PENDING.value,
+            )
+        )
+        session.add(
+            JobRecord(
+                job_id=job_id,
+                job_type="agent_run",
+                status="queued",
+                payload_json=json.dumps(payload),
+                max_attempts=request.max_attempts,
+                queue_job_id=queue_job_id,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    try:
+        from forge.jobs.queue import enqueue_job
+
+        enqueue_job(job_id, 1, "agent_run")
+    except Exception as exc:
+        session = get_session(DATABASE_URL)
+        try:
+            job = session.query(JobRecord).filter_by(job_id=job_id).first()
+            if job:
+                job.status = "failed"
+                job.error = f"Queue dispatch failed ({type(exc).__name__})"
+                job.finished_at = datetime.utcnow()
+                job.updated_at = datetime.utcnow()
+            run = session.query(RunRecord).filter_by(run_id=run_id).first()
+            if run:
+                run.status = RunStatus.FAILED.value
+                run.error = "Queue dispatch failed"
+                run.finished_at = datetime.utcnow()
+            session.commit()
+        finally:
+            session.close()
+        logger.exception("Could not dispatch job %s", job_id)
+        raise HTTPException(status_code=503, detail=f"Job {job_id} could not be queued") from exc
+
+    return {"job_id": job_id, "run_id": run_id, "status": "queued"}
+
+
+def _verified_grpo_samples(session, run_ids: list[str], held_out_task_ids: list[str]):
+    from forge.training.data import prepare_verified_grpo_samples
+
+    query = (
+        session.query(RunRecord, TaskRecord)
+        .join(TaskRecord, RunRecord.task_id == TaskRecord.task_id)
+        .filter(
+            RunRecord.passed == 1,
+            RunRecord.verification_json.isnot(None),
+            RunRecord.trajectory_json.isnot(None),
+        )
+    )
+    if run_ids:
+        query = query.filter(RunRecord.run_id.in_(run_ids))
+    query = query.order_by(RunRecord.run_id)
+    return prepare_verified_grpo_samples(query.all(), held_out_task_ids=set(held_out_task_ids))
+
+
+def _verified_dpo_pairs(session, preferences: list[TrainingPreferencePair], held_out_task_ids: list[str]):
+    from forge.training.data import prepare_verified_dpo_pairs
+
+    run_ids = {run_id for pair in preferences for run_id in (pair.preferred_run_id, pair.rejected_run_id)}
+    records = (
+        session.query(RunRecord, TaskRecord)
+        .join(TaskRecord, RunRecord.task_id == TaskRecord.task_id)
+        .filter(
+            RunRecord.run_id.in_(run_ids),
+            RunRecord.passed == 1,
+            RunRecord.verification_json.isnot(None),
+            RunRecord.trajectory_json.isnot(None),
+        )
+        .order_by(RunRecord.run_id)
+        .all()
+    )
+    pairs = prepare_verified_dpo_pairs(
+        records,
+        [pair.model_dump() for pair in preferences],
+        held_out_task_ids=set(held_out_task_ids),
+    )
+    if len(pairs) != len(preferences):
+        raise HTTPException(
+            status_code=422,
+            detail="Each DPO preference must pair distinct verified, non-held-out runs for the same task",
+        )
+    return pairs
+
+
 # ---------------------------------------------------------------------------
 # Worlds
 # ---------------------------------------------------------------------------
@@ -91,7 +304,7 @@ async def health():
 @app.get("/api/v1/worlds")
 async def list_worlds():
     """List all generated worlds."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         records = session.query(WorldRecord).all()
         return [r.to_dict() for r in records]
@@ -113,7 +326,7 @@ async def generate_world(
             seed=seed or int(uuid.uuid4().node) % 10000,
         )
         # Store in database
-        session = get_session(str(BASE_DIR / DB_PATH))
+        session = get_session(DATABASE_URL)
         try:
             record = WorldRecord(
                 world_id=spec.world_id,
@@ -139,7 +352,7 @@ async def generate_world(
 @app.get("/api/v1/worlds/{world_id}")
 async def get_world(world_id: str):
     """Get a world by ID."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(WorldRecord).filter_by(world_id=world_id).first()
         if not record:
@@ -152,21 +365,21 @@ async def get_world(world_id: str):
 @app.post("/api/v1/worlds/{world_id}/validate")
 async def validate_world(world_id: str):
     """Validate a generated world."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(WorldRecord).filter_by(world_id=world_id).first()
         if not record:
             raise HTTPException(status_code=404, detail=f"World {world_id} not found")
-        world_spec = WorldSpec(
-            world_id=record.world_id,
-            world_type=record.world_type,
-            template_name=record.template_name,
-            template_version=record.template_version,
-            mutation_id=record.mutation_id,
-            seed=record.seed,
-            metadata={"world_dir": record.world_dir},
-        )
-        status, issues = world_validator.validate(world_spec)
+        world_spec = _world_spec_from_record(record)
+        artifact_key = world_spec.metadata.get("world_artifact_key")
+        if artifact_key:
+            with tempfile.TemporaryDirectory(prefix="forgelab-world-validation-") as temp_dir:
+                world_spec.metadata["world_dir"] = str(
+                    artifact_store.materialize_directory(artifact_key, Path(temp_dir) / "world")
+                )
+                status, issues = world_validator.validate(world_spec)
+        else:
+            status, issues = world_validator.validate(world_spec)
         return {"status": status.value, "issues": issues, "valid": status.value == "valid"}
     finally:
         session.close()
@@ -180,7 +393,7 @@ async def validate_world(world_id: str):
 @app.get("/api/v1/tasks")
 async def list_tasks(validated_only: bool = Query(False, description="Only return validated tasks")):
     """List all tasks."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         query = session.query(TaskRecord)
         if validated_only:
@@ -197,21 +410,13 @@ async def generate_task(
     task_id: str | None = None,
 ):
     """Generate a task for a world."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         world_record = session.query(WorldRecord).filter_by(world_id=world_id).first()
         if not world_record:
             raise HTTPException(status_code=404, detail=f"World {world_id} not found")
         # Build WorldSpec from record
-        world_spec = WorldSpec(
-            world_id=world_id,
-            world_type=world_record.world_type,
-            template_name=world_record.template_name,
-            template_version=world_record.template_version,
-            mutation_id=world_record.mutation_id,
-            seed=world_record.seed,
-            metadata={"world_dir": world_record.world_dir},
-        )
+        world_spec = _world_spec_from_record(world_record)
         task = task_generator.generate_from_world(world_spec, task_id=task_id)
         # Store in database
         record = TaskRecord(
@@ -236,7 +441,7 @@ async def generate_task(
 @app.get("/api/v1/tasks/{task_id}")
 async def get_task(task_id: str):
     """Get a task by ID."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(TaskRecord).filter_by(task_id=task_id).first()
         if not record:
@@ -249,7 +454,7 @@ async def get_task(task_id: str):
 @app.post("/api/v1/tasks/{task_id}/validate")
 async def validate_task(task_id: str):
     """Validate a task specification."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         task_record = session.query(TaskRecord).filter_by(task_id=task_id).first()
         if not task_record:
@@ -301,6 +506,179 @@ async def list_agents():
 # ---------------------------------------------------------------------------
 
 
+@app.post("/api/v1/training/jobs")
+async def create_training_job(request: TrainingJobRequest):
+    """Queue GRPO/SFT training or DPO from verified ForgeLab runs."""
+    session = get_session(DATABASE_URL)
+    try:
+        if request.algorithm == "dpo":
+            if request.run_ids or not request.preferences:
+                raise HTTPException(status_code=422, detail="DPO requires preferences and does not accept run_ids")
+            preference_pairs = _verified_dpo_pairs(session, request.preferences, request.held_out_task_ids)
+            selected_run_ids = sorted(
+                {run_id for pair in preference_pairs for run_id in (pair["preferred_run_id"], pair["rejected_run_id"])}
+            )
+        else:
+            if request.preferences:
+                raise HTTPException(status_code=422, detail="Preference pairs are only valid for DPO")
+            samples = _verified_grpo_samples(session, request.run_ids, request.held_out_task_ids)
+            minimum_samples = request.num_generations if request.algorithm == "grpo" else 1
+            if len(samples) < minimum_samples:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Not enough verified training samples after excluding failed and held-out runs",
+                )
+            selected_run_ids = [sample["run_id"] for sample in samples]
+            preference_pairs = []
+        job_id = f"job-{uuid.uuid4().hex[:12]}"
+        queue_job_id = f"{job_id}-attempt-1"
+        job_type = f"{request.algorithm}_train"
+        payload = {
+            "algorithm": request.algorithm,
+            "run_ids": selected_run_ids,
+            "preference_pairs": preference_pairs,
+            "held_out_task_ids": request.held_out_task_ids,
+            "model_name": request.model_name
+            or os.environ.get("FORGELAB_TRAINING_MODEL", "HuggingFaceTB/SmolLM2-135M-Instruct"),
+            "model_revision": request.model_revision or os.environ.get("FORGELAB_TRAINING_MODEL_REVISION"),
+            "learning_rate": request.learning_rate,
+            "max_steps": request.max_steps,
+            "num_generations": request.num_generations,
+            "max_prompt_length": request.max_prompt_length,
+            "max_completion_length": request.max_completion_length,
+            "seed": request.seed,
+        }
+        session.add(
+            JobRecord(
+                job_id=job_id,
+                job_type=job_type,
+                status="queued",
+                payload_json=json.dumps(payload),
+                max_attempts=request.max_attempts,
+                queue_job_id=queue_job_id,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    try:
+        from forge.jobs.queue import enqueue_job
+
+        enqueue_job(job_id, 1, job_type)
+    except Exception as exc:
+        session = get_session(DATABASE_URL)
+        try:
+            record = session.query(JobRecord).filter_by(job_id=job_id).first()
+            if record:
+                record.status = "failed"
+                record.error = f"Queue dispatch failed ({type(exc).__name__})"
+                record.finished_at = datetime.utcnow()
+                record.updated_at = datetime.utcnow()
+            session.commit()
+        finally:
+            session.close()
+        raise HTTPException(status_code=503, detail=f"Job {job_id} could not be queued") from exc
+
+    return {"job_id": job_id, "status": "queued", "algorithm": request.algorithm, "run_ids": selected_run_ids}
+
+
+@app.post("/api/v1/jobs")
+async def create_job(request: AgentRunJobRequest):
+    """Queue an agent run and return its durable job identifier."""
+    return _submit_agent_run_job(request)
+
+
+@app.get("/api/v1/jobs")
+async def list_jobs(status: str | None = None, limit: int = Query(50, ge=1, le=500)):
+    """List background jobs, optionally filtered by lifecycle state."""
+    session = get_session(DATABASE_URL)
+    try:
+        query = session.query(JobRecord)
+        if status:
+            query = query.filter_by(status=status)
+        records = query.order_by(JobRecord.created_at.desc()).limit(limit).all()
+        return [record.to_dict() for record in records]
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/jobs/{job_id}")
+async def get_job(job_id: str):
+    """Get a job's durable state and result."""
+    session = get_session(DATABASE_URL)
+    try:
+        record = session.query(JobRecord).filter_by(job_id=job_id).first()
+        if not record:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+        return record.to_dict()
+    finally:
+        session.close()
+
+
+@app.post("/api/v1/jobs/{job_id}/retry")
+async def retry_job(job_id: str):
+    """Queue another attempt for a failed job if its retry budget remains."""
+    session = get_session(DATABASE_URL)
+    try:
+        record = session.query(JobRecord).filter_by(job_id=job_id).first()
+        if not record:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+        if record.status != "failed":
+            raise HTTPException(status_code=409, detail="Only failed jobs can be retried")
+        if record.attempts >= record.max_attempts:
+            raise HTTPException(status_code=409, detail="Job retry limit reached")
+        attempt = record.attempts + 1
+        job_type = record.job_type
+        queue_job_id = f"{job_id}-attempt-{attempt}"
+        claimed = session.execute(
+            update(JobRecord)
+            .where(
+                JobRecord.job_id == job_id,
+                JobRecord.status == "failed",
+                JobRecord.attempts < JobRecord.max_attempts,
+            )
+            .values(
+                status="queued",
+                error=None,
+                finished_at=None,
+                updated_at=datetime.utcnow(),
+                queue_job_id=queue_job_id,
+            )
+        )
+        if cast(CursorResult[Any], claimed).rowcount != 1:
+            raise HTTPException(status_code=409, detail="Job state changed; refresh and try again")
+        payload = json.loads(record.payload_json)
+        session.commit()
+    finally:
+        session.close()
+
+    try:
+        from forge.jobs.queue import enqueue_job
+
+        enqueue_job(job_id, attempt, job_type)
+    except Exception as exc:
+        session = get_session(DATABASE_URL)
+        try:
+            record = session.query(JobRecord).filter_by(job_id=job_id).first()
+            if record and record.queue_job_id == queue_job_id:
+                record.status = "failed"
+                record.error = f"Queue dispatch failed ({type(exc).__name__})"
+                record.finished_at = datetime.utcnow()
+                record.updated_at = datetime.utcnow()
+            run = session.query(RunRecord).filter_by(run_id=payload.get("run_id")).first()
+            if run:
+                run.status = RunStatus.FAILED.value
+                run.error = "Queue dispatch failed"
+                run.finished_at = datetime.utcnow()
+            session.commit()
+        finally:
+            session.close()
+        raise HTTPException(status_code=503, detail=f"Job {job_id} could not be queued") from exc
+
+    return {"job_id": job_id, "status": "queued", "attempt": attempt}
+
+
 @app.post("/api/v1/runs")
 async def create_run(
     task_id: str,
@@ -309,7 +687,12 @@ async def create_run(
     experiment_id: str | None = None,
 ):
     """Create and start a new agent run."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    if os.environ.get("FORGELAB_REDIS_URL") or os.environ.get("FORGELAB_DEMO_REDIS_URL"):
+        return _submit_agent_run_job(
+            AgentRunJobRequest(task_id=task_id, agent_id=agent_id, experiment_id=experiment_id)
+        )
+
+    session = get_session(DATABASE_URL)
     try:
         task_record = session.query(TaskRecord).filter_by(task_id=task_id).first()
         if not task_record:
@@ -333,15 +716,7 @@ async def create_run(
         scenario = "no_change"
 
     # Build objects
-    world_spec = WorldSpec(
-        world_id=world_record.world_id,
-        world_type=world_record.world_type,
-        template_name=world_record.template_name,
-        template_version=world_record.template_version,
-        mutation_id=world_record.mutation_id,
-        seed=world_record.seed,
-        metadata={"world_dir": world_record.world_dir},
-    )
+    world_spec = _world_spec_from_record(world_record)
     task_data = json.loads(task_record.metadata_json) if task_record.metadata_json else {}
     task_spec = TaskSpec.from_dict(task_data)
     agent = MockAgent(
@@ -356,7 +731,7 @@ async def create_run(
     )
 
     # Store pending run
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = RunRecord(
             run_id=run_id,
@@ -387,7 +762,7 @@ def _execute_run(run_id: str, task_spec: TaskSpec, world_spec: WorldSpec, agent:
         result = orchestrator.run(task_spec, world_spec, agent, run_config)
 
         # Store result
-        session = get_session(str(BASE_DIR / DB_PATH))
+        session = get_session(DATABASE_URL)
         try:
             record = session.query(RunRecord).filter_by(run_id=run_id).first()
             if record:
@@ -429,7 +804,7 @@ def _execute_run(run_id: str, task_spec: TaskSpec, world_spec: WorldSpec, agent:
             session.close()
     except Exception as e:
         logger.error(f"Run {run_id} failed: {e}")
-        session = get_session(str(BASE_DIR / DB_PATH))
+        session = get_session(DATABASE_URL)
         try:
             record = session.query(RunRecord).filter_by(run_id=run_id).first()
             if record:
@@ -448,7 +823,7 @@ async def list_runs(
     limit: int = Query(50, ge=1, le=500),
 ):
     """List all runs with optional filters."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         query = session.query(RunRecord)
         if status:
@@ -464,7 +839,7 @@ async def list_runs(
 @app.get("/api/v1/runs/{run_id}")
 async def get_run(run_id: str):
     """Get a run by ID."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(RunRecord).filter_by(run_id=run_id).first()
         if not record:
@@ -477,7 +852,7 @@ async def get_run(run_id: str):
 @app.get("/api/v1/runs/{run_id}/trajectory")
 async def get_trajectory(run_id: str):
     """Get the trajectory for a run."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(RunRecord).filter_by(run_id=run_id).first()
         if not record:
@@ -492,7 +867,7 @@ async def get_trajectory(run_id: str):
 @app.get("/api/v1/runs/{run_id}/diagnosis")
 async def get_diagnosis(run_id: str):
     """Get the failure diagnosis for a run."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(RunRecord).filter_by(run_id=run_id).first()
         if not record:
@@ -507,7 +882,7 @@ async def get_diagnosis(run_id: str):
 @app.get("/api/v1/runs/{run_id}/verification")
 async def get_verification(run_id: str):
     """Get the verification result for a run."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(RunRecord).filter_by(run_id=run_id).first()
         if not record:
@@ -525,7 +900,7 @@ async def get_run_status(run_id: str):
 
     Returns minimal status info suitable for frequent polling.
     """
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(RunRecord).filter_by(run_id=run_id).first()
         if not record:
@@ -549,7 +924,7 @@ async def get_run_diff(run_id: str):
 
     Compares the original world code with the agent's modified workspace.
     """
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(RunRecord).filter_by(run_id=run_id).first()
         if not record:
@@ -635,7 +1010,7 @@ async def get_run_diff(run_id: str):
 @app.get("/api/v1/curriculum")
 async def get_curriculum():
     """Get the current curriculum state."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         records = session.query(CurriculumRecord).order_by(CurriculumRecord.updated_at.desc()).all()
         if not records:
@@ -655,7 +1030,7 @@ async def get_curriculum():
 @app.get("/api/v1/curriculum/history")
 async def get_curriculum_history(limit: int = Query(50, ge=1, le=500)):
     """Get curriculum history."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         records = session.query(CurriculumRecord).order_by(CurriculumRecord.updated_at.desc()).limit(limit).all()
         return [r.to_dict() for r in records]
@@ -686,7 +1061,7 @@ async def create_experiment(
     )
     experiment_manager.create_experiment(exp_config)
     # Store in database
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = ExperimentRecord(
             experiment_id=exp_id,
@@ -706,7 +1081,7 @@ async def create_experiment(
 @app.get("/api/v1/experiments")
 async def list_experiments():
     """List all experiments."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         records = session.query(ExperimentRecord).all()
         return [r.to_dict() for r in records]
@@ -717,7 +1092,7 @@ async def list_experiments():
 @app.get("/api/v1/experiments/{experiment_id}")
 async def get_experiment(experiment_id: str):
     """Get an experiment by ID."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         record = session.query(ExperimentRecord).filter_by(experiment_id=experiment_id).first()
         if not record:
@@ -735,7 +1110,7 @@ async def get_experiment(experiment_id: str):
 @app.get("/api/v1/metrics/overview")
 async def get_metrics_overview():
     """Get overview metrics."""
-    session = get_session(str(BASE_DIR / DB_PATH))
+    session = get_session(DATABASE_URL)
     try:
         total_worlds = session.query(WorldRecord).count()
         total_tasks = session.query(TaskRecord).count()

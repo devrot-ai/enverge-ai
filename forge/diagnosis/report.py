@@ -24,7 +24,7 @@ def create_diagnosis_report(result: RunResult) -> dict[str, Any]:
 
     triage = triage_run(result)
 
-    report = {
+    report: dict[str, Any] = {
         "run_id": result.run_id,
         "task_id": result.task_id,
         "agent_id": result.agent_id,
@@ -142,7 +142,7 @@ def summarize_diagnoses(reports: list[dict[str, Any]]) -> dict[str, Any]:
     Returns:
         Summary with category counts and average confidence.
     """
-    category_counts = {}
+    category_counts: dict[str, int] = {}
     total_confidence = 0.0
     count = 0
 

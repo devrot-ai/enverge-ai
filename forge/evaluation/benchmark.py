@@ -17,7 +17,9 @@ from forge.agents.base import BaseAgent
 from forge.core.schemas import (
     RunConfig,
     TaskSpec,
+    WorldSpec,
 )
+from forge.db.models import WorldRecord, get_session
 from forge.evaluation.verifier import Verifier
 from forge.runner.orchestrator import RunOrchestrator
 
@@ -54,6 +56,7 @@ class BenchmarkReport:
     capability_breakdown: dict[str, dict[str, int]] = field(default_factory=dict)
     template_breakdown: dict[str, dict[str, int]] = field(default_factory=dict)
     difficulty_breakdown: dict[int, dict[str, int]] = field(default_factory=dict)
+    baseline_comparison: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert report to dictionary for JSON serialization."""
@@ -69,6 +72,7 @@ class BenchmarkReport:
             "capability_breakdown": self.capability_breakdown,
             "template_breakdown": self.template_breakdown,
             "difficulty_breakdown": {str(k): v for k, v in self.difficulty_breakdown.items()},
+            "baseline_comparison": self.baseline_comparison,
             "results": [
                 {
                     "task_id": r.task_id,
@@ -163,19 +167,28 @@ class BenchmarkRunner:
             )
 
         benchmark_id = f"bench-{self.agent.agent_type}-{int(time.time())}"
+        self.orchestrator.artifacts_dir = workspace_base.resolve()
+        self.orchestrator.artifacts_dir.mkdir(parents=True, exist_ok=True)
         results: list[BenchmarkResult] = []
         total_duration = 0.0
 
         for task in tasks:
             task_start = time.time()
-            workspace = workspace_base / task.task_id
-
             try:
-                # Run the agent on the task
-                trajectory = self.agent.execute(task, workspace, run_config)
-
-                # Verify the result
-                verification = self.verifier.verify(workspace, task)
+                world = self._load_world(task.world_id)
+                task_run_config = RunConfig(
+                    run_id=f"{benchmark_id}-{task.task_id}",
+                    task_id=task.task_id,
+                    agent_id=self.agent.agent_id,
+                    experiment_id=run_config.experiment_id,
+                    seed=run_config.seed,
+                    timeout_seconds=run_config.timeout_seconds,
+                    max_steps=run_config.max_steps,
+                    sandbox_image=run_config.sandbox_image,
+                    metadata=run_config.metadata,
+                )
+                run_result = self.orchestrator.run(task, world, self.agent, task_run_config)
+                verification = run_result.verification
 
                 duration = time.time() - task_start
                 total_duration += duration
@@ -187,10 +200,10 @@ class BenchmarkRunner:
                     mutation=task.metadata.get("mutation", "unknown"),
                     difficulty=task.difficulty_level,
                     category=task.category.value if task.category else "unknown",
-                    passed=verification.passed,
+                    passed=verification.passed if verification else False,
                     duration=duration,
-                    failure_category=(verification.failure_category.value if verification.failure_category else None),
-                    trajectory_steps=len(trajectory.steps),
+                    failure_category=(run_result.diagnosis.primary_category.value if run_result.diagnosis else None),
+                    trajectory_steps=len(run_result.trajectory.steps) if run_result.trajectory else 0,
                 )
                 results.append(result)
 
@@ -263,6 +276,29 @@ class BenchmarkRunner:
             template_breakdown=template_breakdown,
             difficulty_breakdown=difficulty_breakdown,
         )
+
+    @staticmethod
+    def _load_world(world_id: str) -> WorldSpec:
+        session = get_session()
+        try:
+            record = session.query(WorldRecord).filter_by(world_id=world_id).first()
+            if record is None:
+                raise ValueError(f"World {world_id} was not found")
+            metadata = json.loads(record.metadata_json) if record.metadata_json else {}
+            if not isinstance(metadata, dict):
+                metadata = {}
+            metadata["world_dir"] = record.world_dir or metadata.get("world_dir", "")
+            return WorldSpec(
+                world_id=record.world_id,
+                world_type=record.world_type,
+                template_name=record.template_name,
+                template_version=record.template_version,
+                mutation_id=record.mutation_id,
+                seed=record.seed,
+                metadata=metadata,
+            )
+        finally:
+            session.close()
 
     def save_report(self, report: BenchmarkReport, output_dir: Path, format: str = "json") -> Path:
         """Save benchmark report to file.

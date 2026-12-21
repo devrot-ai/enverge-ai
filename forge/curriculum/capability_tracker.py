@@ -127,7 +127,7 @@ class CapabilityRecord:
             "successes": self.successes,
             "failures": self.failures,
             "success_rate": round(self.success_rate, 4),
-            "recent_success_rate": round(self.recent_success_rate(), 4),
+            "recent_success_rate": round(self.recent_success_rate, 4),
             "average_difficulty": round(self.average_difficulty, 2),
             "confidence_estimate": round(self.confidence_estimate, 4),
             "is_weakness": self.is_weakness(),
@@ -180,6 +180,12 @@ class CapabilityTracker:
             if cap not in self.capabilities:
                 self.capabilities[cap] = CapabilityRecord(cap)
             self.capabilities[cap].update(success, difficulty)
+
+    def update(self, capability: str, success: bool, difficulty: int = 1) -> None:
+        """Record one result for a named capability."""
+        if capability not in self.capabilities:
+            self.capabilities[capability] = CapabilityRecord(capability)
+        self.capabilities[capability].update(success, difficulty)
 
     def get_weaknesses(
         self,

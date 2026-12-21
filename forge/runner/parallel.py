@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from forge.agents.base import BaseAgent
-from forge.agents.registry import AgentRegistry
+from forge.agents.registry import AgentRegistry, get_registry
 from forge.core.schemas import (
     AgentConfig,
     RunConfig,
@@ -122,9 +122,7 @@ class ParallelRunner:
             max_workers: Maximum number of concurrent workers.
         """
         if registry is None:
-            from forge.agents import registry as reg_module
-
-            self.registry = reg_module.default_registry
+            self.registry = get_registry()
         else:
             self.registry = registry
         self.artifacts_dir = artifacts_dir

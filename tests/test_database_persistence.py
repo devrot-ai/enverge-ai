@@ -1,0 +1,123 @@
+"""Regression tests for database configuration and migration safety."""
+
+from importlib.resources import files
+
+from sqlalchemy import inspect, text
+
+
+def test_schema_version_mismatch_preserves_existing_records(tmp_path):
+    from forge.db.models import WorldRecord, get_session, init_db, migrate_db
+
+    db_path = str(tmp_path / "legacy.db")
+    session = init_db(db_path)
+    session.add(
+        WorldRecord(
+            world_id="legacy-world",
+            world_type="python_repository",
+            template_name="task_manager_api",
+            mutation_id="pagination_boundary",
+        )
+    )
+    session.commit()
+    session.execute(text("UPDATE _schema_meta SET value = '0.9' WHERE key = 'schema_version'"))
+    session.commit()
+    session.close()
+
+    assert migrate_db(db_path)
+
+    session = get_session(db_path)
+    try:
+        assert session.query(WorldRecord).filter_by(world_id="legacy-world").one()
+    finally:
+        session.close()
+
+
+def test_legacy_schema_is_stamped_without_losing_records(tmp_path):
+    from forge.db.models import Base, WorldRecord, get_engine, get_session, migrate_db
+
+    db_path = str(tmp_path / "legacy-no-alembic.db")
+    engine = get_engine(db_path)
+    Base.metadata.create_all(engine)
+    session = get_session(db_path)
+    session.add(
+        WorldRecord(
+            world_id="legacy-world",
+            world_type="python_repository",
+            template_name="task_manager_api",
+            mutation_id="pagination_boundary",
+        )
+    )
+    session.commit()
+    session.close()
+
+    assert migrate_db(db_path)
+
+    session = get_session(db_path)
+    try:
+        assert session.query(WorldRecord).filter_by(world_id="legacy-world").one()
+    finally:
+        session.close()
+    assert "alembic_version" in inspect(engine).get_table_names()
+
+
+def test_partial_schema_is_rejected_without_modification(tmp_path):
+    import pytest
+
+    from forge.db.models import get_engine, migrate_db
+
+    db_path = str(tmp_path / "partial.db")
+    engine = get_engine(db_path)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE worlds (world_id TEXT PRIMARY KEY)"))
+
+    with pytest.raises(RuntimeError, match="unrecognized or partial"):
+        migrate_db(db_path)
+
+    assert inspect(engine).get_table_names() == ["worlds"]
+
+
+def test_pre_job_legacy_schema_upgrades_and_preserves_rows(tmp_path):
+    from forge.db.models import Base, WorldRecord, get_engine, get_session, migrate_db
+
+    db_path = str(tmp_path / "pre-jobs.db")
+    engine = get_engine(db_path)
+    Base.metadata.create_all(engine)
+    session = get_session(db_path)
+    session.add(
+        WorldRecord(
+            world_id="legacy-world",
+            world_type="python_repository",
+            template_name="task_manager_api",
+            mutation_id="pagination_boundary",
+        )
+    )
+    session.commit()
+    session.close()
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE jobs"))
+
+    assert migrate_db(db_path)
+
+    session = get_session(db_path)
+    try:
+        assert session.query(WorldRecord).filter_by(world_id="legacy-world").one()
+    finally:
+        session.close()
+    assert "jobs" in inspect(engine).get_table_names()
+
+
+def test_database_url_supports_sqlite_paths_and_postgresql_urls(tmp_path):
+    from forge.db.models import get_database_url, get_engine
+
+    assert get_database_url("postgres://user:pass@localhost/forgelab") == (
+        "postgresql+psycopg://user:pass@localhost/forgelab"
+    )
+    assert get_engine(str(tmp_path / "first.db")) is not get_engine(str(tmp_path / "second.db"))
+    assert get_database_url(tmp_path / "forgelab.db").startswith("sqlite:")
+
+
+def test_alembic_revision_sources_are_packaged():
+    versions = files("forge.db.migrations.versions")
+
+    assert versions.joinpath("initial_schema.py").is_file()
+    assert versions.joinpath("durable_jobs.py").is_file()

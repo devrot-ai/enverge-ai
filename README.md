@@ -29,6 +29,9 @@ It focuses on three things:
 cd forgelab
 pip install -e .
 
+# Add TRL, Transformers, and PyTorch for GRPO training
+pip install -e ".[training]"
+
 # Check system
 python -m forge.cli doctor
 
@@ -74,9 +77,11 @@ forge/
 ├── curriculum/     # Adaptive task selection
 ├── experiments/    # Experiment management and stats
 ├── sandbox/        # Isolated execution (Docker; fails closed when unavailable)
+├── storage/        # Local and S3-compatible artifacts
+├── jobs/           # Redis/RQ job dispatch and worker handlers
 ├── training/       # Trajectory export, rewards, data curation
 ├── api/            # FastAPI REST backend
-├── db/             # SQLAlchemy models (SQLite)
+├── db/             # SQLAlchemy models and Alembic migrations
 └── cli.py          # Command-line interface
 ```
 
@@ -139,8 +144,31 @@ forgelab benchmark run --agent mock # Run a benchmark
 forgelab experiment run --preset A  # Run an experiment
 forgelab export --format json       # Export results
 forgelab serve                      # Start the API
+forgelab worker                     # Start a Redis/RQ worker
+forgelab jobs list                  # Inspect background jobs
+forgelab jobs status JOB_ID         # Show a job result
 forgelab --help                     # List commands
 ```
+
+## Local services
+
+The Compose stack starts the API, sandbox worker, and CPU-only GRPO worker with PostgreSQL, Redis, and RustFS S3-compatible artifact storage:
+
+```bash
+docker compose up --build
+```
+
+The API is available at `http://localhost:8000` and RustFS's console at `http://localhost:9001`. This local-only stack runs a privileged Docker-in-Docker service so the worker can launch sandbox containers; do not expose or deploy that configuration as-is. RustFS's disk-check bypass is enabled only because the local named volumes share one physical Docker disk; production must use distinct storage devices. Compose uses development-only database and object-store credentials; replace them and provision production credentials and buckets through your deployment platform.
+
+Use `GET /health` for API liveness and `GET /ready` for readiness. Readiness checks PostgreSQL, the configured artifact store, and Redis when a queue URL is set; it returns `503` if any configured dependency is unavailable. The Compose API health check uses `/ready`.
+
+When `FORGELAB_REDIS_URL` is configured, `POST /api/v1/jobs` accepts `task_id`, optional `agent_id` and `experiment_id`, plus `max_attempts` (1–5). It returns durable `job_id` and `run_id` values; use `GET /api/v1/jobs`, `GET /api/v1/jobs/{job_id}`, or `POST /api/v1/jobs/{job_id}/retry` to inspect or retry a failed job. The existing `POST /api/v1/runs` route also uses the queue when Redis is configured; without it, it retains its local background-task behavior.
+
+## Fine-tuning and RL training
+
+The optional `training` extra provides TRL-backed GRPO, SFT, and DPO jobs. `POST /api/v1/training/jobs` accepts `algorithm` (`grpo`, `sft`, or `dpo`), `run_ids` (empty selects eligible runs), `held_out_task_ids`, `model_name`, optional `model_revision`, learning rate, step count, token limits, and a reproducibility seed. GRPO also accepts `num_generations` (2–8); DPO requires explicit `preferences` that pair distinct runs from the same task. Only passed runs with a successful persisted verifier result and trajectory actions are used; failed, unverified, and held-out/validation/test tasks are excluded. The trainers record algorithm/model/TRL/Transformers versions, resolved model revision, seed, selected run/task IDs, and a dataset digest, then store model artifacts in the configured artifact store. Remote model loads require safe-tensor weights; legacy pickle checkpoints are rejected rather than loaded unsafely.
+
+Training jobs require the Compose `training-worker` image or a worker installed with `pip install -e ".[all,training]"`; model download access and enough CPU/GPU memory are deployment responsibilities. GRPO uses a reference-action similarity signal, not a substitute for held-out task evaluation. PPO is unsupported.
 
 ## Vercel demo
 
@@ -185,6 +213,20 @@ Environment variables:
 | Variable | Default | Description |
 |---|---|---|
 | `FORGELAB_DATABASE_URL` | `sqlite:///./forgelab.db` | Database connection URL |
+| `FORGELAB_ARTIFACT_STORE` | `local` | Artifact backend (`local` or `s3`) |
+| `FORGELAB_ARTIFACT_DIR` | `./artifacts` | Local artifact-store root |
+| `FORGELAB_S3_BUCKET` | | Bucket for S3-compatible artifacts |
+| `FORGELAB_S3_ENDPOINT_URL` | | Optional endpoint for S3-compatible services such as RustFS or MinIO |
+| `FORGELAB_S3_REGION` | `us-east-1` | S3 region |
+| `FORGELAB_S3_ACCESS_KEY_ID` | | Optional explicit S3 access key; otherwise use the AWS credential chain |
+| `FORGELAB_S3_SECRET_ACCESS_KEY` | | Optional explicit S3 secret key; otherwise use the AWS credential chain |
+| `FORGELAB_REDIS_URL` | | Redis URL for durable background jobs; absent means `/runs` uses its local fallback |
+| `FORGELAB_JOB_QUEUE` | `forgelab` | RQ agent-run queue name |
+| `FORGELAB_TRAINING_QUEUE` | `forgelab-training` | RQ queue for model-training jobs |
+| `FORGELAB_JOB_TIMEOUT_SECONDS` | `14400` | Maximum RQ job runtime |
+| `FORGELAB_JOB_STALE_AFTER_SECONDS` | `FORGELAB_JOB_TIMEOUT_SECONDS + 60` | Age before a running job is recovered after worker restart |
+| `FORGELAB_TRAINING_MODEL` | `HuggingFaceTB/SmolLM2-135M-Instruct` | Default training model |
+| `FORGELAB_TRAINING_MODEL_REVISION` | | Optional pinned model revision |
 | `FORGELAB_PROVIDER` | `mock` | Agent provider (mock/openai) |
 | `FORGELAB_API_KEY` | | API key for LLM agents |
 | `FORGELAB_BASE_URL` | | Custom API base URL for compatible providers |
@@ -204,6 +246,8 @@ Environment variables:
 
 Without Redis, demo quotas remain process-local. Configure a shared Redis service for a global quota; requests fail closed with `503` if that configured service is unavailable. Keep its URL in deployment secrets.
 
+Use SQLite for local development or a PostgreSQL URL for a shared deployment. ForgeLab applies schema changes through Alembic; a complete existing SQLite schema is adopted without copying records, while partial or unknown schemas stop startup rather than being reset. Older `FORGELAB_DB` and `FORGELAB_DB_PATH` path settings remain supported for SQLite. Set `FORGELAB_ARTIFACT_STORE=s3` for durable multi-instance artifacts; world directories and run results are kept in the configured bucket, while active workspaces remain local and temporary.
+
 ## Testing
 
 ```bash
@@ -216,13 +260,15 @@ The suite covers the API, world generation, agents, evaluation, sandbox, trainin
 
 - **Docker required for hidden tests.** Without a Docker daemon, the verifier can't run hidden test suites in isolation. Runs are marked as `environment_failure` — the safe default.
 - **OpenAI agent needs an API key.** Install `openai` and set `FORGELAB_API_KEY`. Without it, use MockAgent or RuleBasedAgent.
-- **No model training yet.** The training adapter exports data and computes rewards, but actual RL training (GRPO/PPO) isn't implemented. The interface is ready for it.
+- **Training has deployment requirements.** GRPO, SFT, and DPO are implemented with tiny-model parameter-update tests; larger runs need the optional training extra, model access, and suitable CPU/GPU memory. PPO is unsupported.
+- **Compose is a local development stack.** Its privileged Docker-in-Docker service and sample credentials are not production defaults; use managed services and deployment-specific secret handling.
 
 ## What's Next
 
-- Docker-based verifier for production hidden test execution
-- GRPO/PPO training adapter integration
-- MLflow/W&B experiment tracking
+- Automate the verified PostgreSQL, Redis, RustFS, and sandbox workflow in CI.
+- Validate live PostgreSQL migrations and S3-compatible artifacts in CI.
+- Add SFT/DPO durable jobs or PPO only after real trainer and weight-update acceptance tests.
+- Add MLflow/W&B experiment tracking.
 
 For the full roadmap see [ROADMAP.md](docs/ROADMAP.md).
 

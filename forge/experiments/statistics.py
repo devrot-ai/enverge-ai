@@ -51,9 +51,7 @@ def _beta_continued_fraction(a: float, b: float, x: float) -> float:
 
     for iteration in range(1, max_iterations + 1):
         twice_iteration = 2 * iteration
-        coefficient = iteration * (b - iteration) * x / (
-            (a + twice_iteration - 1.0) * (a + twice_iteration)
-        )
+        coefficient = iteration * (b - iteration) * x / ((a + twice_iteration - 1.0) * (a + twice_iteration))
         d = 1.0 + coefficient * d
         if abs(d) < minimum:
             d = minimum
@@ -63,8 +61,8 @@ def _beta_continued_fraction(a: float, b: float, x: float) -> float:
         d = 1.0 / d
         result *= d * c
 
-        coefficient = -(a + iteration) * (sum_ab + iteration) * x / (
-            (a + twice_iteration) * (a + twice_iteration + 1.0)
+        coefficient = (
+            -(a + iteration) * (sum_ab + iteration) * x / ((a + twice_iteration) * (a + twice_iteration + 1.0))
         )
         d = 1.0 + coefficient * d
         if abs(d) < minimum:
@@ -88,11 +86,7 @@ def _regularized_incomplete_beta(x: float, a: float, b: float) -> float:
     if x >= 1.0:
         return 1.0
 
-    factor = math.exp(
-        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
-        + a * math.log(x)
-        + b * math.log1p(-x)
-    )
+    factor = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x))
     if x < (a + 1.0) / (a + b + 2.0):
         return factor * _beta_continued_fraction(a, b, x) / a
     return 1.0 - factor * _beta_continued_fraction(b, a, 1.0 - x) / b
@@ -475,8 +469,8 @@ class StatisticalAnalyzer:
 
     def chi_square(
         self,
-        observed: list[int],
-        expected: list[int] | None = None,
+        observed: list[int | float],
+        expected: list[int | float] | None = None,
     ) -> StatisticalResult:
         """Perform a chi-square goodness-of-fit test.
 
@@ -617,9 +611,11 @@ class StatisticalAnalyzer:
 
         def summarize_group(values: list[float], confidence_interval: StatisticalResult) -> dict[str, Any]:
             if not values:
-                mean = std = 0
+                mean: float | None = 0.0
+                std: float | None = 0.0
             elif not _sample_values_are_finite(values):
-                mean = std = None
+                mean = None
+                std = None
             else:
                 sample_mean = _sample_mean(values)
                 sample_std = _sample_standard_deviation(values) if len(values) >= 2 else 0.0

@@ -51,8 +51,8 @@ class ScriptAgent(BaseAgent):
         config: AgentConfig,
         script_path: str,
         timeout: int = 300,
-        python_executable: str = None,
-        extra_env: dict[str, str] = None,
+        python_executable: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ):
         super().__init__(config)
         self.script_path = script_path

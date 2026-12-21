@@ -183,8 +183,8 @@ class CrossTemplateAnalyzer:
             lines.append("| Mutation | Templates | Capability |")
             lines.append("|----------|-----------|------------|")
             for result in cross_template:
-                templates = ", ".join(result.templates)
-                lines.append(f"| {result.mutation_name} | {templates} | {result.capability} |")
+                template_names_text = ", ".join(result.templates)
+                lines.append(f"| {result.mutation_name} | {template_names_text} | {result.capability} |")
             lines.append("")
 
         # Capability coverage
@@ -193,8 +193,8 @@ class CrossTemplateAnalyzer:
         lines.append("")
         lines.append("| Capability | Templates |")
         lines.append("|------------|-----------|")
-        for capability, templates in sorted(coverage.items()):
-            lines.append(f"| {capability} | {', '.join(templates)} |")
+        for capability, covered_templates in sorted(coverage.items()):
+            lines.append(f"| {capability} | {', '.join(covered_templates)} |")
         lines.append("")
 
         # Template summary

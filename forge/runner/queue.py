@@ -141,10 +141,11 @@ class TaskQueue:
 
     def _persist(self) -> None:
         """Persist queue state to JSON file."""
-        if not self.persist_path:
+        persist_path = self.persist_path
+        if persist_path is None:
             return
         try:
-            self.persist_path.parent.mkdir(parents=True, exist_ok=True)
+            persist_path.parent.mkdir(parents=True, exist_ok=True)
             data = {
                 "tasks": [
                     {
@@ -156,15 +157,18 @@ class TaskQueue:
                 ],
                 "paused": self._paused,
             }
-            with open(self.persist_path, "w", encoding="utf-8") as f:
+            with persist_path.open("w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
         except Exception as e:
             logger.error(f"Failed to persist queue: {e}")
 
     def _load(self) -> None:
         """Load queue state from JSON file."""
+        persist_path = self.persist_path
+        if persist_path is None:
+            return
         try:
-            with open(self.persist_path, encoding="utf-8") as f:
+            with persist_path.open(encoding="utf-8") as f:
                 data = json.load(f)
             self._paused = data.get("paused", False)
             # Tasks are loaded without TaskSpec objects (they need to be

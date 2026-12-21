@@ -30,6 +30,7 @@ class Verifier:
         workspace_dir: Path,
         world_spec: WorldSpec,
         hidden_tests_dir: Path | None = None,
+        run_id: str = "",
     ) -> VerificationResult:
         """Verify an agent's workspace against hidden tests.
 
@@ -43,13 +44,20 @@ class Verifier:
         test_results: dict[str, bool] = {}
 
         # Run public tests (regression check)
+        public_test_file = workspace_dir.resolve() / "tests" / "test_public.py"
+        public_tests_ran = public_test_file.is_file() and not public_test_file.is_symlink()
         existing_passed = self._run_public_tests(workspace_dir, test_results)
 
         # Run hidden tests
+        hidden_candidate = hidden_tests_dir or workspace_dir / ".hidden_tests"
+        hidden_test_file = hidden_candidate / "test_hidden.py"
+        hidden_tests_ran = (
+            not hidden_candidate.is_symlink() and hidden_test_file.is_file() and not hidden_test_file.is_symlink()
+        )
         hidden_passed = self._run_hidden_tests(workspace_dir, test_results, hidden_tests_dir)
 
         # Determine overall pass
-        passed = existing_passed and hidden_passed
+        passed = existing_passed and hidden_passed and hidden_tests_ran
 
         # Compute score
         total = len(test_results)
@@ -60,12 +68,12 @@ class Verifier:
         if not existing_passed:
             details.append("Existing tests failed - regression detected")
         if not hidden_passed:
-            details.append("Hidden tests failed - bug not fixed")
+            details.append("Hidden tests failed or were unavailable - task not verified")
         if passed:
             details.append("All tests passed - task completed successfully")
 
         return VerificationResult(
-            run_id="",  # Set by caller
+            run_id=run_id,
             passed=passed,
             test_results=test_results,
             existing_tests_passed=existing_passed,
@@ -73,6 +81,15 @@ class Verifier:
             regression_tests_passed=existing_passed,
             score=score,
             details="; ".join(details) if details else "Verification complete",
+            public_tests_ran=public_tests_ran,
+            public_tests_passed=existing_passed if public_tests_ran else False,
+            public_tests_error="Public tests failed" if public_tests_ran and not existing_passed else None,
+            hidden_tests_ran=hidden_tests_ran,
+            hidden_tests_error=(
+                "Hidden tests unavailable"
+                if not hidden_tests_ran
+                else "Hidden tests failed" if not hidden_passed else None
+            ),
         )
 
     def _run_public_tests(self, workspace_dir: Path, test_results: dict[str, bool]) -> bool:
@@ -121,7 +138,11 @@ class Verifier:
             return False  # No hidden tests found
 
         test_file = hidden_dir / "test_hidden.py"
-        if not test_file.exists():
+        if not test_file.is_file() or test_file.is_symlink():
+            return False
+        try:
+            test_file.resolve().relative_to(hidden_dir)
+        except ValueError:
             return False
 
         result = self._run_isolated_tests(
@@ -130,7 +151,7 @@ class Verifier:
             timeout=30,
             read_only_mounts={str(hidden_dir): "/workspace/.hidden_tests"},
         )
-        return self._record_test_results(result, test_results)
+        return result.exit_code == 0
 
     def _run_isolated_tests(
         self,
@@ -146,7 +167,7 @@ class Verifier:
             shutil.copytree(workspace_dir, isolated_workspace, ignore=_ignore_private_files, symlinks=True)
             return self.sandbox_runner(
                 isolated_workspace,
-                ["python", "-m", "pytest", test_path, "-v", "--tb=short", "-q"],
+                ["python", "-m", "pytest", test_path, "-v", "--tb=short"],
                 timeout=timeout,
                 read_only_mounts=read_only_mounts,
             )

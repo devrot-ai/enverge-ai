@@ -10,9 +10,10 @@ from __future__ import annotations
 import importlib.util
 import random
 import string
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 
 @dataclass
@@ -42,6 +43,9 @@ class FuzzResult:
             "passed": self.passed,
             "template": self.template,
         }
+
+
+InputGenerator = Callable[[random.Random], Any]
 
 
 class Fuzzer:
@@ -115,7 +119,7 @@ class Fuzzer:
         result.passed = result.crashes_found == 0
         return result
 
-    def _get_generators(self, template: str) -> list[tuple[str, callable]]:
+    def _get_generators(self, template: str) -> list[tuple[str, InputGenerator]]:
         """Get entry points and input generators for a template.
 
         Args:
@@ -124,7 +128,7 @@ class Fuzzer:
         Returns:
             List of (entry_point_name, input_generator) tuples.
         """
-        generators = {
+        generators: dict[str, list[tuple[str, InputGenerator]]] = {
             "task_manager_api": [
                 ("TaskManager", lambda rng: self._gen_task_manager_inputs(rng)),
                 (
@@ -186,7 +190,7 @@ class Fuzzer:
                 ("RequestValidator", lambda rng: self._gen_request_validator_inputs(rng)),
                 (
                     "RequestValidator.validate",
-                    lambda rng: ({self._random_string(rng): self._random_value(rng)} for _ in range(1)),
+                    lambda rng: ({self._random_string(rng): self._random_value(rng)},),
                 ),
             ],
             "django_app": [
@@ -198,7 +202,7 @@ class Fuzzer:
                 ("FormValidator", lambda rng: self._gen_form_inputs(rng)),
                 (
                     "FormValidator.validate",
-                    lambda rng: ({self._random_string(rng): self._random_value(rng)} for _ in range(1)),
+                    lambda rng: ({self._random_string(rng): self._random_value(rng)},),
                 ),
             ],
         }
@@ -225,7 +229,7 @@ class Fuzzer:
         except Exception:
             return None
 
-    def _get_callable(self, module: Any, entry_point: str) -> Any:
+    def _get_callable(self, module: Any, entry_point: str) -> Callable[..., Any] | None:
         """Get a callable from a module by dotted path.
 
         Args:
@@ -244,10 +248,10 @@ class Fuzzer:
                 return None
 
         if callable(obj):
-            return obj
+            return cast(Callable[..., Any], obj)
         return None
 
-    def _call_safely(self, func: callable, inputs: Any) -> Any:
+    def _call_safely(self, func: Callable[..., Any], inputs: Any) -> Any:
         """Call a function with inputs, raising exceptions.
 
         For classes, instantiates first then calls methods.
@@ -314,6 +318,7 @@ class Fuzzer:
             return ""
         elif choice == "list":
             return [self._random_value(rng) for _ in range(rng.randint(0, 5))]
+        return None
 
     def _random_date_string(self, rng: random.Random) -> str:
         """Generate a random date string, sometimes malformed."""
@@ -328,6 +333,7 @@ class Fuzzer:
             return ""
         elif choice == "none":
             return ""  # Will be passed as empty string
+        return ""
 
     def _gen_task_manager_inputs(self, rng: random.Random) -> tuple:
         return ()

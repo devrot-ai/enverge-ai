@@ -92,7 +92,7 @@ def generate_comparison_report(
     Returns:
         Dictionary with full comparison report.
     """
-    report = {
+    report: dict[str, Any] = {
         "experiments": {},
         "pairwise_comparisons": [],
     }

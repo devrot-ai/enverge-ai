@@ -7,6 +7,7 @@ for experiments defined by ExperimentConfig presets.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -57,8 +58,8 @@ class ExperimentRunner:
         config: ExperimentConfig,
         task_ids: list[str],
         agent_type: str = "mock",
-        agent_factory: callable | None = None,
-        orchestrator_run: callable | None = None,
+        agent_factory: Callable[..., Any] | None = None,
+        orchestrator_run: Callable[..., Any] | None = None,
     ) -> ExperimentResult:
         """Run a single experiment.
 
@@ -139,8 +140,8 @@ class ExperimentRunner:
         config_a: ExperimentConfig,
         config_b: ExperimentConfig,
         task_ids: list[str],
-        agent_factory: callable | None = None,
-        orchestrator_run: callable | None = None,
+        agent_factory: Callable[..., Any] | None = None,
+        orchestrator_run: Callable[..., Any] | None = None,
     ) -> dict[str, Any]:
         """Run two experiments on the same tasks for comparison.
 
@@ -195,8 +196,8 @@ class ExperimentRunner:
         self,
         task_id: str,
         agent_type: str,
-        agent_factory: callable | None = None,
-        orchestrator_run: callable | None = None,
+        agent_factory: Callable[..., Any] | None = None,
+        orchestrator_run: Callable[..., Any] | None = None,
     ) -> RunResult | None:
         """Run a single task, using the orchestrator or creating a mock result.
 
@@ -211,7 +212,10 @@ class ExperimentRunner:
         """
         if orchestrator_run is not None:
             try:
-                return orchestrator_run(task_id, agent_type)
+                result = orchestrator_run(task_id, agent_type)
+                if result is not None and not isinstance(result, RunResult):
+                    raise TypeError("orchestrator_run must return RunResult or None")
+                return result
             except Exception as e:
                 logger.error(f"Error running task {task_id}: {e}")
                 return self._create_error_result(task_id, str(e))

@@ -7,6 +7,7 @@ for debugging, analysis, and comparison purposes.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -98,7 +99,7 @@ class SessionReplayer:
     def replay(
         self,
         session: ReplaySession,
-        callback: callable | None = None,
+        callback: Callable[[ReplayStep], None] | None = None,
     ) -> dict[str, Any]:
         """Replay a session, optionally calling a callback for each step.
 
@@ -109,14 +110,16 @@ class SessionReplayer:
         Returns:
             Summary statistics of the replay.
         """
-        summary = {
+        tools_used: set[str] = set()
+        errors: list[dict[str, Any]] = []
+        summary: dict[str, Any] = {
             "task_id": session.task_id,
             "agent_id": session.agent_id,
             "total_steps": len(session.steps),
             "passed": session.passed,
             "duration": session.duration_seconds,
-            "tools_used": set(),
-            "errors": [],
+            "tools_used": tools_used,
+            "errors": errors,
         }
 
         for step in session.steps:
@@ -185,7 +188,7 @@ class SessionReplayer:
         Returns:
             Reconstructed replay session.
         """
-        steps = []
+        steps: list[ReplayStep] = []
         raw_steps = data.get("steps", [])
         if not raw_steps and "trajectory" in data:
             raw_steps = data["trajectory"].get("steps", [])

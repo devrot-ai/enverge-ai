@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from forge.agents.registry import AgentRegistry
+from forge.agents.registry import AgentRegistry, get_registry
 from forge.core.schemas import (
     AgentConfig,
     RunConfig,
@@ -127,11 +127,7 @@ class MultiAgentRunner:
             artifacts_dir: Directory for storing run artifacts.
         """
         if registry is None:
-            self.registry = AgentRegistry()
-            # Auto-register default agents
-            from forge.agents import registry as reg_module
-
-            self.registry = reg_module.default_registry
+            self.registry = get_registry()
         else:
             self.registry = registry
         self.artifacts_dir = artifacts_dir

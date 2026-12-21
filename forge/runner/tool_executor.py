@@ -68,7 +68,8 @@ class SandboxedToolExecutor:
             method = getattr(self._local_executor, tool_name, None)
             if method is None:
                 return f"Error: Unknown tool '{tool_name}'"
-            return method(args)
+            result = method(args)
+            return result if isinstance(result, str) else str(result)
         except ValueError as e:
             return f"Error: {e}"
         except Exception as e:

@@ -13,6 +13,7 @@ from typing import Any
 
 from forge.core.schemas import TaskCategory, TaskSpec
 from forge.world_factory.generator import WorldGenerator
+from forge.world_factory.seeder import list_mutations
 
 
 class HeldOutManager:
@@ -43,12 +44,16 @@ class HeldOutManager:
             List of TaskSpec objects for the held-out set.
         """
         generator = WorldGenerator()
-        tasks = []
+        tasks: list[TaskSpec] = []
 
         templates = ["task_manager_api", "data_pipeline", "flask_app", "express_api", "django_app"]
+        mutations = list_mutations()
+        if not mutations:
+            raise RuntimeError("Cannot create a held-out task set without registered mutations")
         for i in range(size):
             template = templates[i % len(templates)]
-            world = generator.generate(template, seed=1000 + i)
+            mutation_id = mutations[i % len(mutations)]
+            world = generator.generate(template, mutation_id, seed=1000 + i)
 
             task = TaskSpec(
                 task_id=f"heldout-{i+1:03d}",
@@ -117,7 +122,9 @@ class HeldOutManager:
             Index dict with task IDs and metadata.
         """
         if self._index_path.exists():
-            return json.loads(self._index_path.read_text())
+            data = json.loads(self._index_path.read_text())
+            if isinstance(data, dict):
+                return data
         return {"task_ids": [], "created_at": None, "size": 0}
 
     def _save_index(self) -> None:

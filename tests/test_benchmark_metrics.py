@@ -63,6 +63,15 @@ def test_proportion_confidence_interval_handles_empty_and_boundary_samples():
     assert all_passed["upper_bound"] == 1.0
 
 
+@pytest.mark.parametrize(
+    ("successes", "total"),
+    [(1.5, 2), (float("nan"), 2), (float("inf"), 2), (True, 2), (1, 2.0)],
+)
+def test_proportion_confidence_interval_rejects_non_integer_counts(successes, total):
+    with pytest.raises(ValueError, match="successes and total must be integers"):
+        proportion_confidence_interval(successes, total)
+
+
 @pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, 1.1, float("nan"), float("inf"), float("-inf")])
 def test_statistical_analyzer_rejects_invalid_alpha(alpha):
     with pytest.raises(ValueError, match="alpha must be a finite value between 0 and 1"):
@@ -212,9 +221,7 @@ def test_ttest_handles_large_finite_variance_in_welch_degrees_of_freedom():
 
 
 def test_ttest_handles_finite_statistic_when_opposite_mean_difference_overflows():
-    result = StatisticalAnalyzer().ttest(
-        [1.7e308, 1.69e308], [-1.69e308, -1.7e308]
-    )
+    result = StatisticalAnalyzer().ttest([1.7e308, 1.69e308], [-1.69e308, -1.7e308])
 
     assert result.statistic == pytest.approx(480, rel=0.01)
     assert result.details["method"] == "manual_welch"
@@ -227,9 +234,7 @@ def test_effect_size_handles_large_equal_finite_samples():
 
 
 def test_effect_size_handles_finite_result_when_opposite_mean_difference_overflows():
-    result = StatisticalAnalyzer().effect_size(
-        [1.7e308, 1.69e308], [-1.69e308, -1.7e308]
-    )
+    result = StatisticalAnalyzer().effect_size([1.7e308, 1.69e308], [-1.69e308, -1.7e308])
 
     assert result.statistic == pytest.approx(480, rel=0.01)
     assert result.details["interpretation"] == "large"
@@ -267,9 +272,7 @@ def test_generate_report_does_not_emit_unrepresentable_standard_deviation():
     report = StatisticalAnalyzer().generate_report([1.7e308, -1.7e308], [1.0, 2.0])
 
     assert report["groups"]["Group A"]["std"] is None
-    assert report["groups"]["Group A"]["confidence_interval"] == {
-        "error": "Sample standard deviation must be finite"
-    }
+    assert report["groups"]["Group A"]["confidence_interval"] == {"error": "Sample standard deviation must be finite"}
 
 
 def test_generate_report_is_strict_json_safe_for_non_finite_samples():
@@ -336,9 +339,7 @@ def test_statistical_analyzer_rejects_unrepresentable_integer_samples():
 
 def test_generate_report_handles_unrepresentable_integer_samples():
     oversized_value = 10**400
-    report = StatisticalAnalyzer().generate_report(
-        [oversized_value, oversized_value], [0.0, 1.0]
-    )
+    report = StatisticalAnalyzer().generate_report([oversized_value, oversized_value], [0.0, 1.0])
 
     assert report["groups"]["Group A"]["mean"] is None
     assert report["groups"]["Group A"]["std"] is None
@@ -416,17 +417,13 @@ def test_chi_square_accepts_valid_frequencies():
 
 
 def test_chi_square_avoids_overflow_for_large_finite_frequencies():
-    result = StatisticalAnalyzer().chi_square(
-        [1e308, 0], expected=[5e307, 5e307]
-    )
+    result = StatisticalAnalyzer().chi_square([1e308, 0], expected=[5e307, 5e307])
 
     assert result.statistic == pytest.approx(1e308)
 
 
 def test_chi_square_rejects_unrepresentable_statistic():
-    result = StatisticalAnalyzer().chi_square(
-        [1e308, 0], expected=[1e-300, 1e308]
-    )
+    result = StatisticalAnalyzer().chi_square([1e308, 0], expected=[1e-300, 1e308])
 
     assert result.details == {"error": "Chi-square statistic must be finite"}
 
@@ -447,9 +444,7 @@ def test_chi_square_p_value_is_accurate_near_the_expected_fit():
         ([10, 0, 0], [5, 2.5, 2.5], 0.006737946999085467),
     ],
 )
-def test_chi_square_fallback_uses_accurate_low_degrees_of_freedom_tail(
-    observed, expected, expected_p_value
-):
+def test_chi_square_fallback_uses_accurate_low_degrees_of_freedom_tail(observed, expected, expected_p_value):
     analyzer = StatisticalAnalyzer()
     analyzer._has_scipy = False
 
@@ -460,9 +455,7 @@ def test_chi_square_fallback_uses_accurate_low_degrees_of_freedom_tail(
 
 
 def test_chi_square_accepts_expected_totals_with_floating_point_rounding():
-    result = StatisticalAnalyzer().chi_square(
-        [0, 0, 1], expected=[0.1, 0.2, 0.6999999999999999]
-    )
+    result = StatisticalAnalyzer().chi_square([0, 0, 1], expected=[0.1, 0.2, 0.6999999999999999])
 
     assert result.statistic is not None
     assert result.details["expected"] == [0.1, 0.2, 0.7]

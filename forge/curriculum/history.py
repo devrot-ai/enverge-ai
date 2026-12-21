@@ -117,7 +117,7 @@ class CurriculumHistory:
         Returns:
             Dictionary mapping strategy names to counts.
         """
-        distribution = {}
+        distribution: dict[str, int] = {}
         for decision in self.decisions:
             distribution[decision.strategy] = distribution.get(decision.strategy, 0) + 1
         return distribution
@@ -128,7 +128,7 @@ class CurriculumHistory:
         Returns:
             Dictionary mapping task IDs to selection counts.
         """
-        counts = {}
+        counts: dict[str, int] = {}
         for decision in self.decisions:
             counts[decision.selected_task_id] = counts.get(decision.selected_task_id, 0) + 1
         return counts

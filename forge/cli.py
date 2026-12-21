@@ -686,6 +686,7 @@ def benchmark_run(
 ):
     """Run a benchmark evaluation against an agent."""
     try:
+        from forge.agents.base import BaseAgent
         from forge.agents.mock_agent import MockAgent
         from forge.agents.rule_based import RuleBasedAgent
         from forge.core.schemas import AgentConfig
@@ -697,6 +698,7 @@ def benchmark_run(
 
     # Create agent
     config = AgentConfig(agent_type=agent_type)
+    agent: BaseAgent
     if agent_type == "mock":
         agent = MockAgent(config=config)
     elif agent_type == "rule_based":
@@ -709,7 +711,7 @@ def benchmark_run(
     # Load tasks
     if tasks == "seed":
         task_file = Path(__file__).parent.parent / "datasets" / "seeds" / "seed_tasks.yaml"
-        task_list = TaskGenerator.load_seed_tasks(str(task_file))
+        task_list = TaskGenerator().load_seed_tasks(str(task_file))
     elif tasks == "heldout":
         from forge.task_factory.heldout import HeldOutManager
 
@@ -765,7 +767,7 @@ def heldout_create(
         typer.echo(f"✗ Cannot import held-out manager: {e}", err=True)
         raise SystemExit(1)
 
-    manager = HeldOutManager(output_dir=Path(output))
+    manager = HeldOutManager(heldout_dir=Path(output))
     tasks = manager.create_heldout_set(size)
 
     typer.echo(f"✓ Created held-out set: {len(tasks)} tasks")
@@ -785,7 +787,7 @@ def heldout_list(
         typer.echo(f"✗ Cannot import held-out manager: {e}", err=True)
         raise SystemExit(1)
 
-    manager = HeldOutManager(output_dir=Path(path))
+    manager = HeldOutManager(heldout_dir=Path(path))
     tasks = manager.get_heldout_tasks()
 
     if not tasks:
@@ -822,9 +824,7 @@ def train_version(
 
         engine = create_engine(db_url)
         with engine.connect() as conn:
-            rows = conn.execute(
-                text("SELECT trajectory_json FROM run_record WHERE trajectory_json IS NOT NULL")
-            ).fetchall()
+            rows = conn.execute(text("SELECT trajectory_json FROM runs WHERE trajectory_json IS NOT NULL")).fetchall()
 
         examples = []
         for row in rows:
@@ -869,22 +869,24 @@ def train_curate(
         engine = create_engine(db_url)
         with engine.connect() as conn:
             rows = conn.execute(
-                text("SELECT run_id, task_id, passed, failure_category, trajectory_json FROM run_record")
+                text("SELECT run_id, task_id, passed, diagnosis_json, trajectory_json FROM runs")
             ).fetchall()
 
         results = []
         for row in rows:
-            run_id, task_id, passed, failure_cat, traj_json = row
+            run_id, task_id, passed, diagnosis_json, traj_json = row
             diagnosis = None
-            if failure_cat:
+            if diagnosis_json:
                 try:
-                    cat = FailureCategory(failure_cat)
-                    diagnosis = FailureDiagnosis(
-                        run_id=run_id,
-                        primary_category=cat,
-                        confidence=0.8,
-                    )
-                except ValueError:
+                    diagnosis_data = json.loads(diagnosis_json)
+                    category_value = diagnosis_data.get("primary_category")
+                    if category_value:
+                        diagnosis = FailureDiagnosis(
+                            run_id=run_id,
+                            primary_category=FailureCategory(category_value),
+                            confidence=diagnosis_data.get("confidence", 0.8),
+                        )
+                except (ValueError, json.JSONDecodeError, AttributeError):
                     pass
 
             trajectory = None
@@ -901,19 +903,22 @@ def train_curate(
                         )
                         for s in traj_data.get("steps", [])
                     ]
-                    trajectory = Trajectory(steps=steps)
+                    trajectory = Trajectory(run_id=run_id, task_id=task_id, agent_id="mock")
+                    for step in steps:
+                        trajectory.add_step(step)
                 except (json.JSONDecodeError, KeyError):
                     pass
 
             result = RunResult(
                 run_id=run_id,
                 task_id=task_id,
-                status=RunStatus.COMPLETED,
-                passed=bool(passed),
-                trajectory=trajectory,
-                diagnosis=diagnosis,
-                metadata={"agent_id": "mock"},
+                agent_id="mock",
+                status=RunStatus.COMPLETED if bool(passed) else RunStatus.FAILED,
             )
+            result.passed = bool(passed)
+            result.trajectory = trajectory
+            result.diagnosis = diagnosis
+            result.metadata = {"agent_id": "mock"}
             results.append(result)
 
         curator = ExampleCurator()
@@ -950,6 +955,7 @@ def experiment_run(
     """Run an experiment preset end-to-end."""
     try:
         from forge.experiments.config import get_preset_experiments
+        from forge.experiments.manager import ExperimentConfig as RunnerExperimentConfig
         from forge.experiments.runner import ExperimentRunner
     except ImportError as e:
         typer.echo(f"✗ Cannot import experiment modules: {e}", err=True)
@@ -960,8 +966,18 @@ def experiment_run(
         typer.echo(f"✗ Unknown preset: {preset}. Available: {', '.join(presets.keys())}", err=True)
         raise SystemExit(1)
 
-    config = presets[preset]()
-    config.agent_type = agent
+    preset_config = presets[preset]
+    config = RunnerExperimentConfig(
+        name=preset_config.name,
+        hypothesis=preset_config.hypothesis,
+        description=preset_config.description,
+        agent_type=agent,
+        agent_model=preset_config.model_identifier,
+        curriculum_strategy=preset_config.task_selection_strategy,
+        seed=preset_config.random_seed,
+        max_runs=tasks,
+        metadata=preset_config.metadata,
+    )
 
     # Generate task IDs
     task_ids = [f"task-{i}" for i in range(tasks)]
@@ -1278,6 +1294,69 @@ def report_generate(
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
+
+jobs_app = typer.Typer(help="Inspect background jobs.")
+app.add_typer(jobs_app, name="jobs")
+
+
+@jobs_app.command("status")
+def job_status(job_id: str):
+    """Show a background job's state and result."""
+    from forge.db.models import JobRecord, get_configured_database_url, get_session, init_db
+
+    database_url = get_configured_database_url(Path.cwd())
+    init_db(database_url).close()
+    session = get_session(database_url)
+    try:
+        record = session.query(JobRecord).filter_by(job_id=job_id).first()
+        if not record:
+            typer.echo(f"Job not found: {job_id}", err=True)
+            raise SystemExit(1)
+        typer.echo(json.dumps(record.to_dict(), indent=2))
+    finally:
+        session.close()
+
+
+@jobs_app.command("list")
+def jobs_list(
+    status: str = typer.Option("", "--status", help="Filter by queued/running/succeeded/failed"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500),
+):
+    """List recent background jobs."""
+    from forge.db.models import JobRecord, get_configured_database_url, get_session, init_db
+
+    database_url = get_configured_database_url(Path.cwd())
+    init_db(database_url).close()
+    session = get_session(database_url)
+    try:
+        query = session.query(JobRecord)
+        if status:
+            query = query.filter_by(status=status)
+        records = query.order_by(JobRecord.created_at.desc()).limit(limit).all()
+        typer.echo(json.dumps([record.to_dict() for record in records], indent=2))
+    finally:
+        session.close()
+
+
+@app.command()
+def worker(
+    burst: bool = typer.Option(False, "--burst", help="Exit when the queue is empty"),
+    queue_name: str | None = typer.Option(None, "--queue", help="RQ queue to consume"),
+):
+    """Start a worker for queued agent and training jobs."""
+    try:
+        from rq import Worker
+
+        from forge.jobs.queue import get_queue, recover_queued_jobs
+
+        queue = get_queue(queue_name)
+        recovered = recover_queued_jobs(queue)
+        typer.echo(f"Worker listening on {queue.name}; recovered {recovered} queued jobs.")
+        Worker([queue], connection=queue.connection).work(burst=burst)
+    except Exception as exc:
+        typer.echo(f"Worker failed: {exc}", err=True)
+        raise SystemExit(1) from exc
 
 
 def main():

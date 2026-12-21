@@ -19,7 +19,7 @@
 - [x] Streamlit dashboard (7 pages)
 - [x] Typer CLI
 - [x] End-to-end demo pipeline
-- [x] Unit tests (576+ tests)
+- [x] Unit and integration test coverage
 - [x] Alembic database migrations
 - [x] CI/CD GitHub Actions workflow
 - [x] Docker Compose setup
@@ -95,8 +95,8 @@
 
 ### Sandbox and Verification
 
-- [x] Local sandbox fallback for running tests without Docker
-- [x] Isolated subprocess execution with sys.path restriction
+- [x] Local sandbox utility for trusted development-only commands
+- [x] Agent execution and hidden-test verification fail closed when Docker is unavailable
 
 ### Task Generation
 
@@ -419,9 +419,9 @@
 
 ## v1.0 — Research-Grade Platform
 
-**Status:** ✓ Complete
+**Status:** Prototype scope implemented; this is not a production-readiness certification.
 
-**Goal:** Production-ready platform for agentic AI research.
+**Goal:** Establish the research-prototype feature set for agentic AI evaluation.
 
 ### Multi-Domain Support
 
@@ -458,6 +458,31 @@
 - [x] Container image signing
 - [x] Network policy enforcement
 - [x] Audit logging
+
+---
+
+## v1.1 — Durable Jobs and Training
+
+**Status:** In progress
+
+### Implemented
+
+- [x] Configurable SQLite/PostgreSQL URLs and Alembic-managed, non-destructive schema upgrades
+- [x] Local and S3-compatible artifact storage for generated worlds, run outputs, and trained models
+- [x] PostgreSQL job records, Redis/RQ dispatch, durable status/retry endpoints, and worker recovery
+- [x] CLI worker and job inspection commands
+- [x] GRPO jobs built only from passed runs with persisted verifier success; held-out tasks are excluded
+- [x] SFT jobs from verified successful runs and DPO jobs from explicit verified same-task preference pairs
+- [x] Optional TRL GRPO/SFT/DPO trainers with tiny-model parameter-update tests
+- [x] Provenance for model/trainer versions, training seed, run/task IDs, and a dataset digest
+- [x] Local Compose services for PostgreSQL, Redis, RustFS S3-compatible storage, API, worker, and Docker sandbox execution
+
+### Still to verify or operate
+
+- [x] Run the Compose workflow against PostgreSQL, Redis, RustFS, Docker sandbox, agent jobs, and a real GRPO training job
+- [ ] Validate a live PostgreSQL upgrade and S3-compatible artifact round trip in CI
+- [ ] Provision production database, object-store, queue, credentials, observability, and GPU capacity
+- [ ] Add further algorithm support only with a real trainer and a weight-update acceptance test; PPO remains unsupported
 
 ---
 

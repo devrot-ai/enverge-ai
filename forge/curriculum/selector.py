@@ -68,7 +68,11 @@ class CapabilityTracker:
         data = self._data.get(capability)
         if not data or data["attempts"] == 0:
             return 0.5
-        return data["successes"] / data["attempts"]
+        successes = data.get("successes", 0)
+        attempts = data.get("attempts", 0)
+        if not isinstance(successes, (int, float)) or not isinstance(attempts, (int, float)) or attempts <= 0:
+            return 0.5
+        return successes / attempts
 
     def get_all_scores(self) -> dict[str, float]:
         """Get scores for all tracked capabilities.

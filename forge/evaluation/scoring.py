@@ -114,7 +114,7 @@ def generate_evaluation_report(
     """
     from forge.core.schemas import generate_id
 
-    report = {
+    report: dict[str, Any] = {
         "report_id": report_id or generate_id("report-"),
         "title": title,
         "schema_version": "1.0",

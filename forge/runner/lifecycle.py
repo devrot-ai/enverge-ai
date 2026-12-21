@@ -63,7 +63,7 @@ class RunLifecycle:
 
     def _record_state(self, state: RunState, metadata: dict[str, Any] | None = None) -> None:
         """Record a state transition."""
-        entry = {
+        entry: dict[str, Any] = {
             "state": state.value,
             "timestamp": datetime.utcnow().isoformat(),
             "elapsed_seconds": (time.time() - self.start_time) if self.start_time else 0.0,

@@ -95,15 +95,13 @@ def get_workspace_size(workspace: Path) -> int:
     total = 0
     if not workspace.exists():
         return 0
-    for dirpath, dirnames, filenames in workspace.walk():
-        for f in filenames:
-            fp = Path(dirpath) / f
-            if fp.is_file():
-                total += fp.stat().st_size
+    for path in workspace.rglob("*"):
+        if path.is_file():
+            total += path.stat().st_size
     return total
 
 
-def list_workspace_files(workspace: Path) -> list:
+def list_workspace_files(workspace: Path) -> list[str]:
     """List all files in a workspace.
 
     Args:
@@ -114,9 +112,4 @@ def list_workspace_files(workspace: Path) -> list:
     """
     if not workspace.exists():
         return []
-    files = []
-    for dirpath, dirnames, filenames in workspace.walk():
-        for f in filenames:
-            fp = Path(dirpath) / f
-            files.append(str(fp.relative_to(workspace)))
-    return sorted(files)
+    return sorted(str(path.relative_to(workspace)) for path in workspace.rglob("*") if path.is_file())

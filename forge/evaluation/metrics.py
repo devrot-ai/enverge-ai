@@ -7,6 +7,7 @@ and other evaluation metrics from run results.
 from __future__ import annotations
 
 import math
+from numbers import Integral
 from statistics import NormalDist, median
 from typing import Any
 
@@ -36,7 +37,9 @@ def compute_success_rate(results: list[RunResult]) -> float:
 
 def _valid_runs_for_success_rate(results: list[RunResult]) -> list[RunResult]:
     valid_runs = []
-    excluded_categories = {category.value for category in (FailureCategory.ENVIRONMENT_FAILURE, FailureCategory.INFRASTRUCTURE_FAILURE)}
+    excluded_categories = {
+        category.value for category in (FailureCategory.ENVIRONMENT_FAILURE, FailureCategory.INFRASTRUCTURE_FAILURE)
+    }
     for result in results:
         status = getattr(result.status, "value", result.status)
         diagnosis = result.diagnosis
@@ -55,6 +58,8 @@ def proportion_confidence_interval(
     """Calculate a Wilson score confidence interval for a binomial proportion."""
     if not 0 < confidence < 1:
         raise ValueError("confidence must be between 0 and 1")
+    if any(not isinstance(value, Integral) or isinstance(value, bool) for value in (successes, total)):
+        raise ValueError("successes and total must be integers")
     if total < 0 or successes < 0 or successes > total:
         raise ValueError("successes and total must satisfy 0 <= successes <= total")
     if total == 0:
@@ -141,12 +146,18 @@ def compute_verifier_quality(results: list[RunResult]) -> dict[str, float]:
         }
 
     # Verifications where agent believed success but verifier said fail
-    false_positives = sum(1 for r in verified if r.agent_believes_success and not r.verification.passed)
+    false_positives = sum(
+        1
+        for r in verified
+        if bool(r.agent_believes_success) and r.verification is not None and not r.verification.passed
+    )
 
     # Verifications where agent believed failure but verifier said pass
-    false_negatives = sum(1 for r in verified if not r.agent_believes_success and r.verification.passed)
+    false_negatives = sum(
+        1 for r in verified if not r.agent_believes_success and r.verification is not None and r.verification.passed
+    )
 
-    total_believed_success = sum(1 for r in verified if r.agent_believes_success)
+    total_believed_success = sum(1 for r in verified if bool(r.agent_believes_success))
     total_believed_failure = sum(1 for r in verified if not r.agent_believes_success)
 
     return {
@@ -214,8 +225,7 @@ def compute_metrics_summary(results: list[RunResult]) -> dict[str, Any]:
     success_count = sum(1 for result in valid_runs if result.passed)
     success_interval = proportion_confidence_interval(success_count, len(valid_runs))
     durations = [result.duration_seconds for result in results if result.duration_seconds > 0]
-    token_usage = [_extract_token_usage(result) for result in results]
-    token_usage = [usage for usage in token_usage if usage is not None]
+    token_usage = [usage for result in results if (usage := _extract_token_usage(result)) is not None]
     prompt_tokens = sum(usage["prompt_tokens"] for usage in token_usage)
     completion_tokens = sum(usage["completion_tokens"] for usage in token_usage)
     total_tokens = sum(usage["total_tokens"] for usage in token_usage)
@@ -273,6 +283,8 @@ def _extract_cost(result: RunResult) -> float | None:
     if result.trajectory and result.trajectory.total_token_usage:
         usage_cost = result.trajectory.total_token_usage.get("cost_usd")
     value = metadata_cost if metadata_cost is not None else usage_cost
+    if not isinstance(value, (int, float, str)):
+        return None
     try:
         cost = float(value)
     except (TypeError, ValueError):

@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +25,7 @@ from forge.core.schemas import (
     WorldSpec,
 )
 from forge.evaluation.verifier import Verifier
+from forge.storage.artifacts import ArtifactStore, LocalArtifactStore, create_artifact_store, local_store_for_uri
 from forge.validators.world_validator import WorldValidator
 
 logger = logging.getLogger(__name__)
@@ -48,9 +51,18 @@ class RunOrchestrator:
     def __init__(
         self,
         artifacts_dir: str | None = None,
+        artifact_store: ArtifactStore | None = None,
     ):
         self.artifacts_dir = (Path(artifacts_dir) if artifacts_dir else Path("runs")).resolve()
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+        if artifact_store is not None:
+            self.artifact_store = artifact_store
+        elif os.environ.get("FORGELAB_ARTIFACT_STORE", "local").lower() == "local" and not os.environ.get(
+            "FORGELAB_ARTIFACT_DIR"
+        ):
+            self.artifact_store = LocalArtifactStore(self.artifacts_dir)
+        else:
+            self.artifact_store = create_artifact_store(self.artifacts_dir.parent)
         self.verifier = Verifier()
         self.world_validator = WorldValidator()
 
@@ -80,10 +92,22 @@ class RunOrchestrator:
         )
         result.started_at = datetime.utcnow().isoformat()
 
-        world_dir = Path(world.metadata.get("world_dir", ""))
-        workspace_dir = self._create_workspace(world_dir, run_config.run_id)
+        workspace_dir = None
+        materialized_world_dir = None
 
         try:
+            artifact_key = world.metadata.get("world_artifact_key")
+            if artifact_key:
+                materialized_world_dir = self.artifacts_dir / f"source_{run_config.run_id}_{uuid.uuid4().hex}"
+                world_store: ArtifactStore = (
+                    local_store_for_uri(world.metadata.get("world_artifact_uri", ""), artifact_key)
+                    or self.artifact_store
+                )
+                world_dir = world_store.materialize_directory(artifact_key, materialized_world_dir)
+            else:
+                world_dir = Path(world.metadata.get("world_dir", ""))
+            workspace_dir = self._create_workspace(world_dir, run_config.run_id)
+
             # Execute agent
             logger.info(f"Running agent {agent.agent_id} on task {task.task_id}")
             trajectory = agent.execute(task, workspace_dir, run_config)
@@ -138,6 +162,7 @@ class RunOrchestrator:
                 workspace_dir,
                 world,
                 hidden_tests_dir=world_dir / ".hidden_tests",
+                run_id=run_config.run_id,
             )
             result.verification = verification
 
@@ -167,11 +192,13 @@ class RunOrchestrator:
             result.finished_at = datetime.utcnow().isoformat()
             result.duration_seconds = self._compute_duration(result.started_at, result.finished_at)
 
-            # Store artifacts
-            self._store_artifacts(result)
-
-            # Cleanup workspace
-            self._cleanup_workspace(workspace_dir)
+            try:
+                self._store_artifacts(result)
+            finally:
+                if workspace_dir is not None:
+                    self._cleanup_workspace(workspace_dir)
+                if materialized_world_dir is not None:
+                    self._cleanup_workspace(materialized_world_dir)
 
         return result
 
@@ -207,8 +234,8 @@ class RunOrchestrator:
         Returns:
             Failure diagnosis.
         """
-        evidence = []
-        contradictory = []
+        evidence: list[str] = []
+        contradictory: list[str] = []
 
         # Check if verification itself might be broken
         if not verification.existing_tests_passed:
@@ -268,24 +295,25 @@ class RunOrchestrator:
             return 0.0
 
     def _store_artifacts(self, result: RunResult) -> None:
-        """Store run artifacts to disk.
+        """Store durable run and trajectory artifacts.
 
         Args:
             result: The run result to store.
         """
-        run_dir = self.artifacts_dir / result.run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
+        artifact_prefix = result.run_id
+        result_key = f"{artifact_prefix}/result.json"
+        artifact_uris = {"result": self.artifact_store.artifact_uri(result_key)}
 
-        # Store result as JSON
-        result_path = run_dir / "result.json"
-        result_path.write_text(json.dumps(result.to_dict(), indent=2, default=str))
-
-        # Store trajectory as JSONL
         if result.trajectory:
-            traj_path = run_dir / "trajectory.jsonl"
-            with open(traj_path, "w") as f:
-                for step in result.trajectory.steps:
-                    f.write(json.dumps(step.to_dict(), default=str) + "\n")
+            trajectory_key = f"{artifact_prefix}/trajectory.jsonl"
+            trajectory_data = "".join(
+                json.dumps(step.to_dict(), default=str) + "\n" for step in result.trajectory.steps
+            )
+            artifact_uris["trajectory"] = self.artifact_store.artifact_uri(trajectory_key)
+            self.artifact_store.write_bytes(trajectory_key, trajectory_data.encode("utf-8"))
+
+        result.metadata["artifact_uris"] = artifact_uris
+        self.artifact_store.write_bytes(result_key, json.dumps(result.to_dict(), indent=2, default=str).encode("utf-8"))
 
     def _cleanup_workspace(self, workspace_dir: Path) -> None:
         """Clean up the workspace directory.

@@ -61,21 +61,23 @@ class K8SSandboxManager:
     def __init__(self, config: K8SConfig | None = None):
         self.config = config or K8SConfig()
         self._available = False
-        self._client = None
+        self._client: Any = None
+        self._batch_client: Any = None
         self._sandboxes: dict[str, K8SSandbox] = {}
 
         try:
-            from kubernetes import client, config  # noqa: F401
+            from kubernetes import client
+            from kubernetes import config as kube_config_module
 
             # Try in-cluster config first, then kubeconfig
             kube_config = os.environ.get("KUBE_CONFIG")
             if kube_config:
-                config.load_kube_config(config_file=kube_config)
+                kube_config_module.load_kube_config(config_file=kube_config)
             else:
                 try:
-                    config.load_incluster_config()
+                    kube_config_module.load_incluster_config()
                 except Exception:
-                    config.load_kube_config()
+                    kube_config_module.load_kube_config()
 
             self._client = client.CoreV1Api()
             self._batch_client = client.BatchV1Api()
@@ -204,6 +206,8 @@ class K8SSandboxManager:
         try:
             pod = self._client.read_namespaced_pod(sandbox.pod_name, sandbox.namespace)
             status = pod.status.phase
+            if not isinstance(status, str):
+                return None
             sandbox.status = status.lower()
 
             if status in ("Succeeded", "Failed"):
@@ -230,6 +234,8 @@ class K8SSandboxManager:
         sandbox = self._sandboxes[sandbox_id]
         try:
             logs = self._client.read_namespaced_pod_log(sandbox.pod_name, sandbox.namespace)
+            if not isinstance(logs, str):
+                return None
             sandbox.logs = logs
             return logs
 

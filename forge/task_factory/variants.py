@@ -123,7 +123,7 @@ class VariantGenerator:
         if seed is not None:
             random.seed(seed)
 
-        variants = []
+        variants: list[TaskVariant] = []
         available_mutations = self._get_mutations_for_template(template)
 
         if not available_mutations:
@@ -184,8 +184,8 @@ class VariantGenerator:
             WorldSpec for the variant.
         """
         world = self.world_generator.generate(
-            template=variant.template,
-            mutation=variant.mutation,
+            template_name=variant.template,
+            mutation_id=variant.mutation,
             seed=seed or random.randint(10000, 99999),
         )
         return world

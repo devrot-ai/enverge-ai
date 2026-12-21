@@ -134,7 +134,7 @@ def export_trajectory_summary(trajectory: Trajectory) -> dict[str, Any]:
     Returns:
         Dictionary with trajectory summary.
     """
-    tool_calls = {}
+    tool_calls: dict[str, int] = {}
     errors = 0
     total_duration = 0.0
 

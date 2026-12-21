@@ -11,9 +11,8 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
-from forge.core.schemas import RunResult, TaskSpec
+from forge.core.schemas import CurriculumStrategy, RunResult, TaskSpec
 from forge.curriculum.selector import CurriculumSelector
-from forge.world_factory.cross_template import CrossTemplateAnalyzer
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +61,12 @@ class CrossDomainCurriculum:
             min_runs_before_transfer: Minimum runs in a domain before transfer.
         """
         self.domains: dict[str, DomainState] = {}
+        self.domain_tasks: dict[str, list[TaskSpec]] = {}
         self.transfer_strategy = transfer_strategy
         self.min_runs_before_transfer = min_runs_before_transfer
-        self.analyzer = CrossTemplateAnalyzer()
         self.selectors: dict[str, CurriculumSelector] = {}
 
-    def add_domain(self, domain: str) -> None:
+    def add_domain(self, domain: str, tasks: list[TaskSpec] | None = None) -> None:
         """Add a new template domain to track.
 
         Args:
@@ -75,8 +74,16 @@ class CrossDomainCurriculum:
         """
         if domain not in self.domains:
             self.domains[domain] = DomainState(domain=domain)
-            self.selectors[domain] = CurriculumSelector(strategy="adaptive")
+            self.selectors[domain] = CurriculumSelector(strategy=CurriculumStrategy.ADAPTIVE)
+            self.domain_tasks[domain] = []
+        if tasks:
+            self.domain_tasks[domain] = list(tasks)
             logger.info(f"Added domain: {domain}")
+
+    def add_tasks(self, domain: str, tasks: list[TaskSpec]) -> None:
+        """Set the available tasks for a domain, adding it if needed."""
+        self.add_domain(domain)
+        self.domain_tasks[domain] = list(tasks)
 
     def select_task(self, agent_type: str, domain: str | None = None) -> TaskSpec | None:
         """Select a task for the given agent, optionally from a specific domain.
@@ -89,7 +96,8 @@ class CrossDomainCurriculum:
             TaskSpec or None if no tasks available.
         """
         if domain and domain in self.selectors:
-            task = self.selectors[domain].select_task(agent_type)
+            selected = self.selectors[domain].select(self.domain_tasks[domain], num_tasks=1)
+            task = selected[0] if selected else None
             if task:
                 self.domains[domain].last_task_id = task.task_id
             return task
@@ -112,6 +120,7 @@ class CrossDomainCurriculum:
         """
         if domain in self.domains:
             self.domains[domain].update(result.passed)
+            self.selectors[domain].update(result)
             logger.info(
                 f"Domain {domain}: pass_rate={self.domains[domain].pass_rate:.2f}, "
                 f"total={self.domains[domain].total_runs}"
@@ -136,16 +145,23 @@ class CrossDomainCurriculum:
         ]
 
         if excelling:
-            # Pick a random excelling domain and try cross-template analysis
+            # Prefer another domain with a shared mutation pattern.
             source_domain = random.choice(excelling)
-            try:
-                cross_map = self.analyzer.get_cross_template_mutations()
-                # Find a domain that shares mutation patterns
-                for other_domain in self.selectors.keys():
-                    if other_domain != source_domain and other_domain in cross_map:
-                        return self.selectors[other_domain].select_task(agent_type)
-            except Exception:
-                pass
+            source_mutations = {
+                mutation
+                for task in self.domain_tasks.get(source_domain, [])
+                if isinstance((mutation := task.metadata.get("mutation")), str)
+            }
+            matching_domains = [
+                domain
+                for domain, tasks in self.domain_tasks.items()
+                if domain != source_domain and any(task.metadata.get("mutation") in source_mutations for task in tasks)
+            ]
+            if matching_domains:
+                domain = random.choice(matching_domains)
+                selected = self.selectors[domain].select(self.domain_tasks[domain], num_tasks=1)
+                if selected:
+                    return selected[0]
 
         # Fallback: pick any domain
         return self._select_random(agent_type)
@@ -162,7 +178,8 @@ class CrossDomainCurriculum:
         if not self.selectors:
             return None
         domain = random.choice(list(self.selectors.keys()))
-        return self.selectors[domain].select_task(agent_type)
+        selected = self.selectors[domain].select(self.domain_tasks[domain], num_tasks=1)
+        return selected[0] if selected else None
 
     def _select_round_robin(self, agent_type: str) -> TaskSpec | None:
         """Select task using round-robin across domains.
@@ -177,7 +194,8 @@ class CrossDomainCurriculum:
             return None
         # Pick domain with fewest runs
         domain = min(self.domains.keys(), key=lambda d: self.domains[d].total_runs)
-        return self.selectors[domain].select_task(agent_type)
+        selected = self.selectors[domain].select(self.domain_tasks[domain], num_tasks=1)
+        return selected[0] if selected else None
 
     def get_domain_summary(self) -> dict[str, Any]:
         """Get summary of all domain states.

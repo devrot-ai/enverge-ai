@@ -25,7 +25,7 @@ from typing import Any
 import yaml
 
 from forge.core.schemas import TaskCategory, TaskSpec
-from forge.world_factory.seeder import list_mutations
+from forge.world_factory.seeder import get_mutation, list_mutations
 from forge.world_factory.templates import list_templates
 
 logger = logging.getLogger(__name__)
@@ -110,13 +110,13 @@ class LLMTaskGenerator:
             return []
 
         templates = list_templates()
-        mutations = list_mutations()
+        mutations = [mutation for mutation_id in list_mutations() if (mutation := get_mutation(mutation_id))]
 
         # Build context for the LLM
         template_info = ""
         if template:
             template_info = f"Focus on template: {template}"
-            available_mutations = [m for m in mutations if m.get("template") == template]
+            available_mutations = mutations
         else:
             available_mutations = mutations
             template_info = f"Available templates: {', '.join(templates)}"
@@ -186,7 +186,7 @@ Generate exactly {count} tasks with diverse scenarios."""
                     category=TaskCategory(item.get("category", "bug_repair")),
                     difficulty=max(1, min(5, item.get("difficulty", 3))),
                     description=item.get("description", ""),
-                    constraints=item.get("constraints", ""),
+                    constraints=str(item.get("constraints", "")),
                     capabilities=item.get("capabilities", []),
                 )
                 tasks.append(task)
@@ -250,7 +250,7 @@ Return a JSON array with the same schema as before."""
                     category=TaskCategory(item.get("category", seed_task.get("category", "bug_repair"))),
                     difficulty=max(1, min(5, seed_task.get("difficulty", 3) + i)),
                     description=item.get("description", ""),
-                    constraints=item.get("constraints", ""),
+                    constraints=str(item.get("constraints", "")),
                     capabilities=item.get("capabilities", []),
                 )
                 tasks.append(task)
@@ -306,7 +306,7 @@ Return a JSON array with the same schema as before."""
                 description=t.description,
                 category=t.category,
                 difficulty_level=t.difficulty,
-                constraints=t.constraints,
+                constraints=[t.constraints] if t.constraints else [],
                 capabilities=t.capabilities,
                 verification_method="test_execution",
             )

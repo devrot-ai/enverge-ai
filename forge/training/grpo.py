@@ -1,11 +1,7 @@
-"""GRPO (Group Relative Policy Optimization) support for ForgeLab.
+"""GRPO helpers for ForgeLab.
 
-Implements GRPO-style training where groups of agent trajectories are
-compared and the policy is optimized based on relative performance within
-each group.
-
-This is a simplified GRPO implementation that works with ForgeLab's
-trajectory format. For full GRPO, integrate with TRL's GRPOTrainer.
+Use the TRL-backed verified training path to update model weights. The
+local methods in this module only summarize and rank trajectory groups.
 """
 
 from __future__ import annotations
@@ -151,7 +147,7 @@ class GRPOTrainer:
         Returns:
             List of best trajectories.
         """
-        best = []
+        best: list[dict[str, Any]] = []
 
         for group in groups:
             if not group.trajectories:
@@ -174,52 +170,21 @@ class GRPOTrainer:
         groups: list[GRPOGroup],
         policy_model: Any = None,
     ) -> dict[str, Any]:
-        """Perform one GRPO training step.
+        """Summarize groups without claiming a policy update.
 
         Args:
             groups: List of GRPO groups.
-            policy_model: Optional policy model to update.
+            policy_model: Kept for API compatibility; this method does not optimize it.
 
         Returns:
             Training metrics.
         """
-        if not self._available or policy_model is None:
-            # Compute metrics only
-            metrics = self.compute_group_metrics(groups)
-            return {
-                "status": "metrics_only",
-                "note": "Install PyTorch for full training",
-                "group_metrics": metrics,
-            }
-
-        try:
-
-            total_loss = 0.0
-            total_samples = 0
-
-            for group in groups:
-                if not group.advantages:
-                    self._compute_advantages(group)
-
-                for traj, adv in zip(group.trajectories, group.advantages):
-                    # In a real implementation, this would compute the
-                    # policy ratio and clipped surrogate loss
-                    # For now, we track the advantage signal
-                    total_loss += -adv  # Negative because we want to maximize
-                    total_samples += 1
-
-            avg_loss = total_loss / max(total_samples, 1)
-
-            return {
-                "status": "complete",
-                "loss": avg_loss,
-                "samples": total_samples,
-                "groups": len(groups),
-            }
-
-        except Exception as e:
-            logger.error("GRPO training step failed: %s", e)
-            return {"error": str(e)}
+        del policy_model
+        return {
+            "status": "metrics_only",
+            "note": "No weights were updated; use train_verified_grpo for TRL-backed training.",
+            "group_metrics": self.compute_group_metrics(groups),
+        }
 
     def get_status(self) -> dict[str, Any]:
         """Get trainer status."""

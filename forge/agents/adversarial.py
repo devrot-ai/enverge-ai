@@ -9,10 +9,11 @@ from __future__ import annotations
 import logging
 import random
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from forge.agents.base import BaseAgent
-from forge.core.schemas import RunResult, TaskSpec, Trajectory
+from forge.core.schemas import RunConfig, RunResult, TaskSpec, Trajectory
 from forge.evaluation.error_injection import ErrorInjectionResult, ErrorInjector
 
 logger = logging.getLogger(__name__)
@@ -64,54 +65,25 @@ class AdversarialAgent(BaseAgent):
             error_types: List of error types to inject. If None, all types.
             seed: Random seed for reproducibility.
         """
+        super().__init__(base_agent.config)
         self.base_agent = base_agent
+        self.agent_type = f"adversarial({base_agent.agent_type})"
         self.error_rate = error_rate
         self.error_types = error_types or list(ErrorInjector.ERROR_TYPE_MAP.keys())
         self.rng = random.Random(seed)
         self.error_injector = ErrorInjector()
         self.error_injections: list[ErrorInjectionResult] = []
 
-    @property
-    def agent_type(self) -> str:
-        """Return the agent type identifier."""
-        return f"adversarial({self.base_agent.agent_type})"
-
     def run(
         self,
         task_spec: TaskSpec,
-        workspace_dir: str,
-    ) -> RunResult:
-        """Run the base agent with error injection.
+        workspace_dir: Path,
+        run_config: RunConfig,
+    ) -> Trajectory:
+        """Preserve the older run entry point while using the base agent contract."""
+        return self.execute(task_spec, workspace_dir, run_config)
 
-        The base agent runs normally, but after each trajectory step,
-        there's a chance an error will be injected into the workspace.
-
-        Args:
-            task_spec: Task specification.
-            workspace_dir: Path to the workspace.
-
-        Returns:
-            RunResult from the base agent.
-        """
-        # Run the base agent
-        result = self.base_agent.run(task_spec, workspace_dir)
-
-        # If the base agent has a trajectory, inject errors between steps
-        # For agents without step-by-step control, inject after completion
-        if result.trajectory and result.trajectory.steps:
-            # Errors were injected during execution (if base agent supports it)
-            pass
-        else:
-            # Inject errors after the base agent completes
-            self._inject_post_run_errors(workspace_dir)
-
-        # Calculate robustness score
-        result.metadata = result.metadata or {}
-        result.metadata["adversarial"] = self._calculate_robustness()
-
-        return result
-
-    def _inject_post_run_errors(self, workspace_dir: str) -> None:
+    def _inject_post_run_errors(self, workspace_dir: Path) -> None:
         """Inject errors after the base agent completes.
 
         This simulates adversarial conditions that occur after the
@@ -158,7 +130,7 @@ class AdversarialAgent(BaseAgent):
         Returns:
             AdversarialResult with robustness metrics.
         """
-        adversarial_data = run_result.metadata.get("adversarial", {}) if run_result.metadata else {}
+        adversarial_data = self._calculate_robustness()
 
         return AdversarialResult(
             base_result=run_result,
@@ -171,8 +143,8 @@ class AdversarialAgent(BaseAgent):
     def execute(
         self,
         task_spec: TaskSpec,
-        workspace_dir: str,
-        run_config: Any,
+        workspace_dir: Path,
+        run_config: RunConfig,
     ) -> Trajectory:
         """Execute the base agent with error injection.
 
@@ -188,7 +160,7 @@ class AdversarialAgent(BaseAgent):
         self._inject_post_run_errors(workspace_dir)
         return trajectory
 
-    def get_available_tools(self) -> list[dict[str, Any]]:
+    def get_available_tools(self) -> list[str]:
         """Return available tools from the base agent.
 
         Returns:

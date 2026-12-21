@@ -20,6 +20,7 @@ from forge.core.errors import (
     WorldGenerationError,
 )
 from forge.core.schemas import WorldSpec
+from forge.storage.artifacts import ArtifactStore, create_artifact_store
 from forge.world_factory.seeder import apply_mutation, get_mutation, list_mutations
 from forge.world_factory.templates import get_template, list_templates
 
@@ -36,9 +37,10 @@ class WorldGenerator:
         output_dir: Directory where generated worlds are stored.
     """
 
-    def __init__(self, output_dir: str | None = None):
+    def __init__(self, output_dir: str | None = None, artifact_store: ArtifactStore | None = None):
         self.output_dir = Path(output_dir) if output_dir else Path(tempfile.gettempdir()) / "forgelab_worlds"
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.artifact_store = artifact_store or create_artifact_store(self.output_dir.parent)
 
     def generate(
         self,
@@ -63,7 +65,8 @@ class WorldGenerator:
             WorldGenerationError: If generation fails.
         """
         # Validate template exists
-        if not get_template(template_name):
+        template = get_template(template_name)
+        if template is None:
             available = list_templates()
             raise TemplateNotFoundError(f"Template '{template_name}' not found. Available: {available}")
 
@@ -80,7 +83,6 @@ class WorldGenerator:
 
         try:
             # Copy template files
-            template = get_template(template_name)
             for filename, content in template["files"].items():
                 dest = world_dir / filename
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -98,6 +100,8 @@ class WorldGenerator:
             )
             manifest_path = world_dir / ".forgelab_manifest.json"
             manifest_path.write_text(json.dumps(manifest, indent=2))
+            artifact_key = f"worlds/{wid}"
+            artifact_uri = self.artifact_store.store_directory(artifact_key, world_dir)
 
             # Create WorldSpec
             spec = WorldSpec(
@@ -111,6 +115,8 @@ class WorldGenerator:
                 dependencies=template.get("dependencies", []),
                 metadata={
                     "world_dir": str(world_dir),
+                    "world_artifact_key": artifact_key,
+                    "world_artifact_uri": artifact_uri,
                     "mutated_files": mutated_files,
                 },
             )
@@ -176,7 +182,7 @@ class WorldGenerator:
             )
 
             # Commit
-            result = subprocess.run(
+            subprocess.run(
                 ["git", "commit", "-m", f"Initial state for {world_id}"],
                 cwd=world_dir,
                 capture_output=True,
@@ -185,7 +191,7 @@ class WorldGenerator:
             )
 
             # Get commit hash
-            result = subprocess.run(
+            revision_result = subprocess.run(
                 ["git", "rev-parse", "HEAD"],
                 cwd=world_dir,
                 capture_output=True,
@@ -193,7 +199,7 @@ class WorldGenerator:
                 text=True,
                 timeout=5,
             )
-            return result.stdout.strip()
+            return revision_result.stdout.strip()
 
         except FileNotFoundError:
             logger.warning("Git not found, skipping repository initialization")

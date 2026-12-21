@@ -34,7 +34,7 @@ from forge.core.schemas import (
 logger = logging.getLogger(__name__)
 
 # OpenAI-compatible tool definitions
-TOOLS = [
+TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
@@ -243,31 +243,24 @@ class OpenSourceAgent(BaseAgent):
     ) -> Trajectory:
         """Execute a task using the open-source model."""
         self._token_usage = {"prompt_tokens": 0, "completion_tokens": 0}
-        trajectory = Trajectory(
-            agent_id=self.agent_id,
-            agent_type=self.agent_type,
-            task_id=task.task_id,
-            steps=[],
-            started_at=time.time(),
-            completed_at=None,
-            status="running",
-        )
+        started_at = time.monotonic()
+        trajectory = Trajectory(run_id=run_config.run_id, task_id=task.task_id, agent_id=self.agent_id)
 
-        if not self._available:
+        client = self._client
+        if not self._available or client is None:
             step = TrajectoryStep(
-                step_number=0,
+                step_index=0,
+                action="provider unavailable",
                 tool_name="error",
-                tool_input={"error": f"{self.provider} server not available"},
-                tool_output=f"Start {self.provider} server and ensure model is loaded.",
-                duration=0.0,
-                success=False,
+                tool_arguments={"error": f"{self.provider} server not available"},
+                tool_result=f"Start {self.provider} server and ensure model is loaded.",
+                error=f"{self.provider} server not available",
             )
-            trajectory.steps.append(step)
-            trajectory.completed_at = time.time()
-            trajectory.status = "failed"
+            trajectory.add_step(step)
+            trajectory.finalize("failed", time.monotonic() - started_at, self._token_usage)
             return trajectory
 
-        messages = [
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "user",
@@ -281,7 +274,7 @@ class OpenSourceAgent(BaseAgent):
             step_start = time.time()
 
             try:
-                response = self._client.chat.completions.create(
+                response = client.chat.completions.create(
                     model=self.model,
                     messages=messages,
                     tools=TOOLS,
@@ -305,12 +298,13 @@ class OpenSourceAgent(BaseAgent):
                         duration = time.time() - step_start
                         trajectory.steps.append(
                             TrajectoryStep(
-                                step_number=step_num,
+                                step_index=step_num,
+                                action=tool_name,
                                 tool_name=tool_name,
-                                tool_input=tool_input,
-                                tool_output=str(tool_result),
-                                duration=duration,
-                                success=tool_result.get("success", True),
+                                tool_arguments=tool_input,
+                                tool_result=str(tool_result),
+                                duration_seconds=duration,
+                                error=None if tool_result.get("success", True) else str(tool_result.get("output", "")),
                             )
                         )
 
@@ -323,8 +317,7 @@ class OpenSourceAgent(BaseAgent):
                         )
 
                         if tool_name == "task_complete":
-                            trajectory.completed_at = time.time()
-                            trajectory.status = "completed"
+                            trajectory.finalize("task_complete", time.monotonic() - started_at, self._token_usage)
                             return trajectory
 
                     messages.append(
@@ -339,12 +332,12 @@ class OpenSourceAgent(BaseAgent):
                     duration = time.time() - step_start
                     trajectory.steps.append(
                         TrajectoryStep(
-                            step_number=step_num,
+                            step_index=step_num,
+                            action="text_response",
                             tool_name="text_response",
-                            tool_input={},
-                            tool_output=text,
-                            duration=duration,
-                            success=True,
+                            tool_arguments={},
+                            tool_result=text,
+                            duration_seconds=duration,
                         )
                     )
                     messages.append({"role": "assistant", "content": text})
@@ -354,20 +347,21 @@ class OpenSourceAgent(BaseAgent):
                 duration = time.time() - step_start
                 trajectory.steps.append(
                     TrajectoryStep(
-                        step_number=step_num,
+                        step_index=step_num,
+                        action="error",
                         tool_name="error",
-                        tool_input={},
-                        tool_output=str(e),
-                        duration=duration,
-                        success=False,
+                        tool_arguments={},
+                        tool_result=str(e),
+                        duration_seconds=duration,
+                        error=str(e),
                     )
                 )
-                trajectory.completed_at = time.time()
-                trajectory.status = "failed"
+                trajectory.finalize("failed", time.monotonic() - started_at, self._token_usage)
                 return trajectory
 
-        trajectory.completed_at = time.time()
-        trajectory.status = "completed"
+        trajectory.finalize(
+            "max_steps" if step_num >= self.max_steps else "completed", time.monotonic() - started_at, self._token_usage
+        )
         return trajectory
 
     def _execute_tool(self, tool_name: str, tool_input: dict[str, Any], workspace: Path) -> dict[str, Any]:

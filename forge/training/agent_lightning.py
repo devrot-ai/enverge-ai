@@ -177,6 +177,8 @@ class AgentLightningClient:
 
             response = urllib.request.urlopen(req, timeout=10)
             result = json.loads(response.read().decode())
+            if not isinstance(result, dict):
+                raise ValueError("Agent Lightning status response must be a JSON object")
 
             if run_id in self._runs:
                 self._runs[run_id].status = result.get("status", "unknown")
@@ -213,6 +215,8 @@ class AgentLightningClient:
 
             response = urllib.request.urlopen(req, timeout=30)
             result = json.loads(response.read().decode())
+            if not isinstance(result, dict):
+                raise ValueError("Agent Lightning result response must be a JSON object")
 
             if run_id in self._runs:
                 self._runs[run_id].result = result

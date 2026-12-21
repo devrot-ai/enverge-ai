@@ -8,6 +8,23 @@ This document describes the experiments designed to evaluate ForgeLab's hypothes
 
 Reports retain the configured model identifier, experiment seed, task source, and repetition index. The run orchestrator also records the agent provider/model configuration and available run, task, and world seeds in run metadata. Use `task_source="heldout"` for a held-out evaluation set, and keep it separate from tasks used for curriculum selection or training.
 
+## Asynchronous SFT, DPO, and GRPO training
+
+Training jobs are submitted to the API and executed by a separate RQ worker:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/training/jobs \
+  -H "Content-Type: application/json" \
+  -d '{"algorithm": "grpo", "run_ids": [], "held_out_task_ids": [], "model_name": "HuggingFaceTB/SmolLM2-135M-Instruct", "model_revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac", "max_steps": 10, "num_generations": 2, "seed": 42}'
+
+forgelab worker
+forgelab jobs status JOB_ID
+```
+
+For `grpo` and `sft`, an empty `run_ids` list selects all eligible records; a non-empty list narrows the source set. Eligibility requires `RunRecord.passed == 1`, a stored verifier result with `passed: true`, and at least one usable trajectory action. Tasks marked `held_out`, or assigned a `held_out`, `holdout`, `validation`, or `test` split in their metadata, are always excluded; `held_out_task_ids` adds explicit exclusions. For `dpo`, provide explicit `preferences` with `preferred_run_id` and `rejected_run_id`; both runs must be verified, non-held-out, and for the same task.
+
+GRPO rewards compare generated completions with verified repair actions. SFT trains on those actions directly; DPO uses the explicit preference pairs above. Job results record the algorithm, run/task IDs, model revision, TRL/Transformers versions, seed, configuration, and training-data digest; model weights are stored through the configured local or S3-compatible artifact store. Model loads require safetensors weights; legacy pickle checkpoints are rejected. Install `pip install -e ".[all,training]"` on the training worker, provide model-download credentials if needed, and size CPU/GPU memory for the chosen model. Evaluate every trained model on a frozen held-out benchmark; PPO is unsupported.
+
 ## Experiment A: Static vs Adaptive Curriculum
 
 **Question:** Does adaptive task selection improve performance on a fixed held-out benchmark?

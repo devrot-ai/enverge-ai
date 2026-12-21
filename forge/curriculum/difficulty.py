@@ -70,22 +70,28 @@ def compute_task_complexity(task_metadata: dict[str, Any]) -> float:
     Returns:
         Complexity score from 0.0 to 1.0.
     """
-    score = 0.0
+    score: float = 0.0
 
     # Difficulty level (1-5)
-    difficulty = task_metadata.get("difficulty_level", 1)
+    difficulty_value = task_metadata.get("difficulty_level", 1)
+    difficulty = float(difficulty_value) if isinstance(difficulty_value, (int, float)) else 1.0
     score += (difficulty - 1) / 4.0 * 0.4
 
     # Number of capabilities
     capabilities = task_metadata.get("capabilities", [])
+    if not isinstance(capabilities, (list, tuple, set)):
+        capabilities = []
     score += min(len(capabilities), 6) / 6.0 * 0.3
 
     # Number of constraints
     constraints = task_metadata.get("constraints", [])
+    if not isinstance(constraints, (list, tuple, set)):
+        constraints = []
     score += min(len(constraints), 5) / 5.0 * 0.2
 
     # Timeout (longer timeout = more complex)
-    timeout = task_metadata.get("timeout_seconds", 300)
+    timeout_value = task_metadata.get("timeout_seconds", 300)
+    timeout = float(timeout_value) if isinstance(timeout_value, (int, float)) else 300.0
     score += min(timeout, 600) / 600.0 * 0.1
 
     return min(1.0, score)

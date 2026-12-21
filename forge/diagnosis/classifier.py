@@ -468,7 +468,7 @@ class FailureClassifier:
                 return cat, scores[cat]
 
         # Otherwise pick the highest score
-        max_cat = max(scores, key=scores.get)
+        max_cat = max(scores, key=lambda category: scores[category])
         max_score = scores[max_cat]
 
         if max_score < self.uncertain_threshold:

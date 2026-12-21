@@ -25,7 +25,7 @@ def register_template(name: str, template: dict[str, Any]) -> None:
     _templates[name] = template
 
 
-def get_template(name: str) -> dict[str, Any]:
+def get_template(name: str) -> dict[str, Any] | None:
     """Get a registered template by name.
 
     Args:

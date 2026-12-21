@@ -35,7 +35,7 @@ def load_agent_config_from_env(agent_type: str = "openai_compatible") -> AgentCo
     max_steps = int(os.environ.get("FORGELAB_MAX_STEPS", "50"))
     temperature = float(os.environ.get("FORGELAB_TEMPERATURE", "0.7"))
 
-    metadata = {}
+    metadata: dict[str, Any] = {}
     base_url = os.environ.get("FORGELAB_BASE_URL")
     if base_url:
         metadata["base_url"] = base_url

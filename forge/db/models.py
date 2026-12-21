@@ -1,17 +1,20 @@
 """SQLAlchemy database models for ForgeLab.
 
 Provides persistent storage for worlds, tasks, runs, trajectories,
-verification results, and failure diagnoses using SQLite.
+verification results, and failure diagnoses using SQLite or PostgreSQL.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import (
-    Column,
     DateTime,
     Float,
     ForeignKey,
@@ -19,22 +22,26 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    inspect,
 )
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-Base = declarative_base()
+
+class Base(DeclarativeBase):
+    pass
+
 
 # Current schema version — increment when models change
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "2.0"
 
 
 class _SchemaMeta(Base):
     """Internal table to track database schema version."""
 
     __tablename__ = "_schema_meta"
-    key = Column(String, primary_key=True)
-    value = Column(String, nullable=False)
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[str] = mapped_column(String, nullable=False)
 
 
 # ---------------------------------------------------------------------------
@@ -45,17 +52,17 @@ class _SchemaMeta(Base):
 class WorldRecord(Base):
     __tablename__ = "worlds"
 
-    world_id = Column(String, primary_key=True)
-    world_type = Column(String, nullable=False)
-    template_name = Column(String, nullable=False)
-    template_version = Column(String, default="0.1")
-    mutation_id = Column(String, nullable=False)
-    seed = Column(Integer, nullable=True)
-    world_dir = Column(Text, nullable=True)
-    initial_commit = Column(String, nullable=True)
-    manifest = Column(Text, nullable=True)
-    metadata_json = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    world_id: Mapped[str] = mapped_column(String, primary_key=True)
+    world_type: Mapped[str] = mapped_column(String, nullable=False)
+    template_name: Mapped[str] = mapped_column(String, nullable=False)
+    template_version: Mapped[str] = mapped_column(String, default="0.1")
+    mutation_id: Mapped[str] = mapped_column(String, nullable=False)
+    seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    world_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
+    initial_commit: Mapped[str | None] = mapped_column(String, nullable=True)
+    manifest: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -76,19 +83,19 @@ class WorldRecord(Base):
 class TaskRecord(Base):
     __tablename__ = "tasks"
 
-    task_id = Column(String, primary_key=True)
-    world_id = Column(String, ForeignKey("worlds.world_id"), nullable=True)
-    schema_version = Column(String, default="1.0")
-    category = Column(String, nullable=False)
-    description = Column(Text, nullable=False)
-    constraints_json = Column(Text, nullable=True)
-    verification_method = Column(String, nullable=True)
-    difficulty_level = Column(Integer, default=1)
-    capabilities_json = Column(Text, nullable=True)
-    validated = Column(Integer, default=0)
-    validation_notes = Column(Text, nullable=True)
-    metadata_json = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    task_id: Mapped[str] = mapped_column(String, primary_key=True)
+    world_id: Mapped[str | None] = mapped_column(String, ForeignKey("worlds.world_id"), nullable=True)
+    schema_version: Mapped[str] = mapped_column(String, default="1.0")
+    category: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    constraints_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verification_method: Mapped[str | None] = mapped_column(String, nullable=True)
+    difficulty_level: Mapped[int] = mapped_column(Integer, default=1)
+    capabilities_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    validated: Mapped[int] = mapped_column(Integer, default=0)
+    validation_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -111,22 +118,22 @@ class TaskRecord(Base):
 class RunRecord(Base):
     __tablename__ = "runs"
 
-    run_id = Column(String, primary_key=True)
-    task_id = Column(String, ForeignKey("tasks.task_id"), nullable=True)
-    agent_id = Column(String, nullable=False)
-    experiment_id = Column(String, nullable=True)
-    status = Column(String, default="pending")
-    trajectory_json = Column(Text, nullable=True)
-    verification_json = Column(Text, nullable=True)
-    diagnosis_json = Column(Text, nullable=True)
-    started_at = Column(DateTime, nullable=True)
-    finished_at = Column(DateTime, nullable=True)
-    duration_seconds = Column(Float, default=0.0)
-    agent_believes_success = Column(Integer, default=0)
-    passed = Column(Integer, default=0)
-    error = Column(Text, nullable=True)
-    step_count = Column(Integer, default=0)
-    metadata_json = Column(Text, nullable=True)
+    run_id: Mapped[str] = mapped_column(String, primary_key=True)
+    task_id: Mapped[str | None] = mapped_column(String, ForeignKey("tasks.task_id"), nullable=True)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    experiment_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="pending")
+    trajectory_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    verification_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    diagnosis_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    duration_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    agent_believes_success: Mapped[int] = mapped_column(Integer, default=0)
+    passed: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    step_count: Mapped[int] = mapped_column(Integer, default=0)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -152,14 +159,14 @@ class RunRecord(Base):
 class CurriculumRecord(Base):
     __tablename__ = "curriculum_states"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    curriculum_id = Column(String, nullable=False, index=True)
-    strategy = Column(String, default="static")
-    capability_scores_json = Column(Text, nullable=True)
-    task_pool_json = Column(Text, nullable=True)
-    selected_tasks_json = Column(Text, nullable=True)
-    generation = Column(Integer, default=0)
-    updated_at = Column(DateTime, default=datetime.utcnow)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    curriculum_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    strategy: Mapped[str] = mapped_column(String, default="static")
+    capability_scores_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    task_pool_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    selected_tasks_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -176,15 +183,15 @@ class CurriculumRecord(Base):
 class ExperimentRecord(Base):
     __tablename__ = "experiments"
 
-    experiment_id = Column(String, primary_key=True)
-    name = Column(String, nullable=False)
-    description = Column(Text, nullable=True)
-    hypothesis = Column(Text, nullable=True)
-    config_json = Column(Text, nullable=True)
-    status = Column(String, default="created")
-    started_at = Column(DateTime, nullable=True)
-    finished_at = Column(DateTime, nullable=True)
-    metadata_json = Column(Text, nullable=True)
+    experiment_id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hypothesis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="created")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -200,29 +207,94 @@ class ExperimentRecord(Base):
         }
 
 
+class JobRecord(Base):
+    __tablename__ = "jobs"
+
+    job_id: Mapped[str] = mapped_column(String, primary_key=True)
+    job_type: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, default="queued", nullable=False, index=True)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    queue_job_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "job_type": self.job_type,
+            "status": self.status,
+            "payload": json.loads(self.payload_json),
+            "result": json.loads(self.result_json) if self.result_json else None,
+            "error": self.error,
+            "attempts": self.attempts,
+            "max_attempts": self.max_attempts,
+            "queue_job_id": self.queue_job_id,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "finished_at": self.finished_at.isoformat() if self.finished_at else None,
+        }
+
+
 # ---------------------------------------------------------------------------
 # Database connection
 # ---------------------------------------------------------------------------
 
-_engine: Any | None = None
-_session_factory: Any | None = None
+_engines: dict[str, Engine] = {}
+_session_factories: dict[str, sessionmaker[Session]] = {}
 
 
-def get_engine(db_path: str = "forgelab.db"):
-    """Get or create the SQLAlchemy engine."""
-    global _engine
-    if _engine is None:
-        _engine = create_engine(f"sqlite:///{db_path}", echo=False)
-    return _engine
+def get_database_url(database: str | os.PathLike[str] | None = None) -> str:
+    """Resolve a SQLAlchemy URL, retaining compatibility with SQLite paths."""
+    if database is None:
+        database = os.environ.get("FORGELAB_DATABASE_URL") or os.environ.get("FORGELAB_DB_URL")
+    if database is None:
+        database = os.environ.get("FORGELAB_DB") or os.environ.get("FORGELAB_DB_PATH") or "forgelab.db"
+
+    database = os.fspath(database)
+    if "://" in database:
+        if database.startswith("postgres://"):
+            return "postgresql+psycopg://" + database.removeprefix("postgres://")
+        if database.startswith("postgresql://"):
+            return "postgresql+psycopg://" + database.removeprefix("postgresql://")
+        return database
+    return URL.create("sqlite", database=database).render_as_string(hide_password=False)
 
 
-def get_session_factory(db_path: str = "forgelab.db"):
-    """Get or create the session factory."""
-    global _session_factory
-    if _session_factory is None:
-        engine = get_engine(db_path)
-        _session_factory = sessionmaker(bind=engine)
-    return _session_factory
+def get_configured_database_url(base_dir: str | os.PathLike[str] | None = None) -> str:
+    """Resolve the canonical URL and older path-based environment settings."""
+    configured_url = os.environ.get("FORGELAB_DATABASE_URL") or os.environ.get("FORGELAB_DB_URL")
+    if configured_url:
+        return get_database_url(configured_url)
+    database_path = Path(os.environ.get("FORGELAB_DB") or os.environ.get("FORGELAB_DB_PATH") or "forgelab.db")
+    if base_dir is not None and not database_path.is_absolute():
+        database_path = Path(base_dir) / database_path
+    return get_database_url(database_path)
+
+
+def get_engine(db_path: str | os.PathLike[str] | None = None) -> Engine:
+    """Get or create a SQLAlchemy engine for a path or database URL."""
+    url = get_database_url(db_path)
+    if url not in _engines:
+        parsed_url = make_url(url)
+        if parsed_url.get_backend_name() == "sqlite" and parsed_url.database not in (None, ":memory:"):
+            Path(parsed_url.database).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        _engines[url] = create_engine(url, echo=False)
+    return _engines[url]
+
+
+def get_session_factory(db_path: str | os.PathLike[str] | None = None) -> sessionmaker[Session]:
+    """Get or create the session factory for a database URL."""
+    url = get_database_url(db_path)
+    if url not in _session_factories:
+        _session_factories[url] = sessionmaker(bind=get_engine(url))
+    return _session_factories[url]
 
 
 def _get_schema_version(session: Session) -> str | None:
@@ -249,7 +321,7 @@ def _set_schema_version(session: Session, version: str) -> None:
             session.commit()
 
 
-def check_schema(db_path: str = "forgelab.db") -> dict[str, Any]:
+def check_schema(db_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Check the database schema version against the expected version.
 
     Returns a dict with:
@@ -270,53 +342,85 @@ def check_schema(db_path: str = "forgelab.db") -> dict[str, Any]:
     }
 
 
-def migrate_db(db_path: str = "forgelab.db") -> bool:
-    """Migrate the database to the latest schema version.
-
-    For v0.1, migration means recreating tables if the schema version
-    doesn't match. In future versions, this will use Alembic migrations.
-
-    Returns True if migration was successful, False otherwise.
-    """
-    session = get_session(db_path)
-    stored = _get_schema_version(session)
-
-    if stored == SCHEMA_VERSION:
-        session.close()
-        return True  # Already up to date
-
-    if stored is None:
-        # New database — just create tables and set version
-        engine = get_engine(db_path)
-        Base.metadata.create_all(engine)
-        _set_schema_version(session, SCHEMA_VERSION)
-        session.close()
-        return True
+def _alembic_config(database_url: str) -> Config:
+    project_root = Path(__file__).resolve().parents[2]
+    checkout_migrations = project_root / "migrations"
+    packaged_migrations = Path(__file__).parent / "migrations"
+    if (project_root / "alembic.ini").is_file() and checkout_migrations.is_dir():
+        config = Config(str(project_root / "alembic.ini"))
+        migration_path = checkout_migrations
     else:
-        # Schema mismatch — for v0.1, recreate all tables
-        # WARNING: This drops all data. Future versions will use Alembic.
-        engine = get_engine(db_path)
-        Base.metadata.drop_all(engine)
-        Base.metadata.create_all(engine)
+        config = Config()
+        migration_path = packaged_migrations
+    if not migration_path.is_dir():
+        raise RuntimeError("ForgeLab Alembic migration files are missing from this installation")
+    config.set_main_option("script_location", str(migration_path))
+    config.attributes["database_url"] = database_url
+    return config
+
+
+def _adopt_legacy_schema(database_url: str, config: Config) -> None:
+    """Stamp a complete legacy schema; reject partial schemas without changing them."""
+    engine = get_engine(database_url)
+    initial_revision = "5e039e828d39"
+    legacy_tables = {"_schema_meta", "curriculum_states", "experiments", "worlds", "tasks", "runs"}
+    with engine.connect() as connection:
+        inspector = inspect(connection)
+        tables = set(inspector.get_table_names())
+        if "alembic_version" in tables or not tables:
+            return
+
+        expected_tables = set(Base.metadata.tables)
+        if expected_tables.issubset(tables):
+            tables_to_check = expected_tables
+            stamp_revision = "head"
+        elif legacy_tables.issubset(tables):
+            tables_to_check = legacy_tables
+            stamp_revision = initial_revision
+        else:
+            raise RuntimeError(
+                "Database contains an unrecognized or partial ForgeLab schema; "
+                "export its data and apply an explicit Alembic migration before startup."
+            )
+
+        for table in Base.metadata.sorted_tables:
+            if table.name not in tables_to_check:
+                continue
+            actual_columns = {column["name"] for column in inspector.get_columns(table.name)}
+            expected_columns = {column.name for column in table.columns}
+            if not expected_columns.issubset(actual_columns):
+                raise RuntimeError(
+                    f"Database table '{table.name}' is missing columns; "
+                    "startup refused to avoid changing or dropping existing data."
+                )
+
+    command.stamp(config, stamp_revision)
+
+
+def migrate_db(db_path: str | os.PathLike[str] | None = None) -> bool:
+    """Upgrade the database through Alembic without deleting existing records."""
+    database_url = get_database_url(db_path)
+    config = _alembic_config(database_url)
+    _adopt_legacy_schema(database_url, config)
+    command.upgrade(config, "head")
+    session = get_session(database_url)
+    try:
         _set_schema_version(session, SCHEMA_VERSION)
+    finally:
         session.close()
-        return True
+    return True
 
 
-def init_db(db_path: str = "forgelab.db") -> Session:
-    """Initialize the database, creating all tables and setting schema version.
-
-    Returns a session.
-    """
-    engine = get_engine(db_path)
-    Base.metadata.create_all(engine)
+def init_db(db_path: str | os.PathLike[str] | None = None) -> Session:
+    """Apply migrations, record the application schema version, and return a session."""
+    migrate_db(db_path)
     factory = get_session_factory(db_path)
     session = factory()
     _set_schema_version(session, SCHEMA_VERSION)
     return session
 
 
-def get_session(db_path: str = "forgelab.db") -> Session:
+def get_session(db_path: str | os.PathLike[str] | None = None) -> Session:
     """Get a new database session."""
     factory = get_session_factory(db_path)
     return factory()

@@ -185,7 +185,8 @@ class Config:
         Returns:
             The section dictionary, or empty dict if not found.
         """
-        return self.data.get(section, {})
+        value = self.data.get(section, {})
+        return value if isinstance(value, dict) else {}
 
     def to_dict(self) -> dict[str, Any]:
         """Return the full configuration as a dictionary."""

@@ -244,7 +244,9 @@ class TaskSpec:
             try:
                 category = TaskCategory(category)
             except ValueError:
-                pass
+                category = TaskCategory.BUG_REPAIR
+        elif category is None:
+            category = TaskCategory.BUG_REPAIR
         return cls(
             task_id=data.get("task_id"),
             world_id=data["world_id"],
@@ -730,7 +732,9 @@ class FailureDiagnosis:
             try:
                 category = FailureCategory(category)
             except ValueError:
-                pass
+                category = FailureCategory.UNCERTAIN
+        elif category is None:
+            category = FailureCategory.UNCERTAIN
         return cls(
             diagnosis_id=data.get("diagnosis_id"),
             run_id=data["run_id"],
@@ -821,7 +825,9 @@ class RunResult:
             try:
                 status = RunStatus(status)
             except ValueError:
-                pass
+                status = RunStatus.PENDING
+        elif status is None:
+            status = RunStatus.PENDING
         result = cls(
             result_id=data.get("result_id"),
             run_id=data["run_id"],
@@ -900,7 +906,9 @@ class CurriculumState:
             try:
                 strategy = CurriculumStrategy(strategy)
             except ValueError:
-                pass
+                strategy = CurriculumStrategy.STATIC
+        elif strategy is None:
+            strategy = CurriculumStrategy.STATIC
         return cls(
             curriculum_id=data.get("curriculum_id"),
             strategy=strategy,
@@ -991,7 +999,9 @@ class ExperimentConfig:
             try:
                 strategy = CurriculumStrategy(strategy)
             except ValueError:
-                pass
+                strategy = CurriculumStrategy.STATIC
+        elif strategy is None:
+            strategy = CurriculumStrategy.STATIC
         return cls(
             experiment_id=data.get("experiment_id"),
             name=data["name"],
