@@ -268,11 +268,13 @@ The suite covers the API, world generation, agents, evaluation, sandbox, trainin
 
 ## What's Next
 
-- Add managed deployment templates and operational guidance for secrets, backups, retention, and alerts.
+- Add and validate a provider-specific deployment template after choosing a production target.
+- Exercise production backup restoration, retention policies, and alert delivery against the selected services.
+- Add and test application-level authentication before exposing the API to untrusted clients.
 - Validate GPU-backed training at realistic scale and document its resource and cost profile.
 - Implement PPO only after it has a real trainer and weight-update acceptance tests.
 
-For the full roadmap see [ROADMAP.md](docs/ROADMAP.md).
+See the [production deployment guide](docs/DEPLOYMENT.md) for the current operator checklist. For the full roadmap see [ROADMAP.md](docs/ROADMAP.md).
 
 ## Research References
 

@@ -479,9 +479,11 @@
 
 ### Still to verify or operate
 
-- [x] Run the Compose workflow against PostgreSQL, Redis, RustFS, Docker sandbox, agent jobs, and a real GRPO training job
-- [ ] Validate a live PostgreSQL upgrade and S3-compatible artifact round trip in CI
+- [x] Smoke-test the Compose sandbox and complete a pinned one-step SFT job with artifacts stored in RustFS
+- [x] Validate PostgreSQL initialization and job delivery plus S3-compatible artifact round trips in CI (`service-integration`)
+- [ ] Verify a queued end-to-end GRPO job through the worker and confirm its persisted model artifacts
 - [ ] Provision production database, object-store, queue, credentials, observability, and GPU capacity
+- [ ] Complete production API authentication, provider deployment templates, and tested backup/restore procedures
 - [ ] Add further algorithm support only with a real trainer and a weight-update acceptance test; PPO remains unsupported
 
 ---
