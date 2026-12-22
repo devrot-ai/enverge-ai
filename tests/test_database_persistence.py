@@ -174,3 +174,21 @@ def test_alembic_revision_sources_are_packaged():
 
     assert versions.joinpath("initial_schema.py").is_file()
     assert versions.joinpath("durable_jobs.py").is_file()
+
+
+def test_migration_entry_point_updates_schema_metadata(tmp_path, monkeypatch):
+    from forge.db.migrate import main
+    from forge.db.models import SCHEMA_VERSION, check_schema, get_database_url, get_session
+
+    database_url = get_database_url(tmp_path / "entry-point.db")
+    monkeypatch.setenv("FORGELAB_DATABASE_URL", database_url)
+
+    main()
+
+    assert check_schema(database_url)["up_to_date"] is True
+    session = get_session(database_url)
+    try:
+        version = session.execute(text("SELECT value FROM _schema_meta WHERE key = 'schema_version'")).scalar_one()
+        assert version == SCHEMA_VERSION
+    finally:
+        session.close()

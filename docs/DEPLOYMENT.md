@@ -23,7 +23,7 @@ For AWS, see the [regional Terraform reference template](../deploy/aws/README.md
 
 - Set `FORGELAB_DATABASE_URL` to the managed PostgreSQL URL and configure TLS according to the provider. Keep `FORGELAB_DATABASE_CONNECT_TIMEOUT_SECONDS` bounded.
 - Take a recoverable database backup before schema upgrades and test the upgrade against a staging copy first. ForgeLab uses Alembic and refuses to reset unrecognized or partial schemas.
-- The API currently applies migrations during initialization. Run a serialized migration step before a rolling deployment, and avoid starting multiple old/new replicas concurrently during a schema transition. Move migration execution to a dedicated release job before relying on high-replica rollouts.
+- Automatic migrations default on only in development/test; production startup refuses an opt-in and expects a serialized Alembic release task. Run that task against the target database and require exit code zero before starting or updating API and worker services. The AWS reference stack supplies a one-shot Fargate task definition; it is an operator-run gate, not an automated release pipeline.
 - Keep database credentials and connection capacity sized for the combined API and worker replicas; monitor connection saturation and migration failures.
 
 ## Data durability and recovery
@@ -45,7 +45,8 @@ For AWS, see the [regional Terraform reference template](../deploy/aws/README.md
 - [ ] Select a cloud/provider and create private PostgreSQL, Redis, object storage, secret, and compute resources.
 - [ ] Configure either production bearer-token mode or AWS ALB OIDC mode; verify bad signatures, wrong signer/client, and missing identities are rejected, and add role/tenant authorization before multi-tenant public access.
 - [ ] Build and scan immutable API, worker, training, and sandbox images; keep the sandbox image and policies pinned.
-- [ ] Run migrations once, deploy the API and workers, and verify `/health`, `/ready`, a queued agent run, retry/failure behavior, and artifact retrieval.
+- [ ] Run the serialized migration task once and require exit code zero before deploying API and workers; verify `/health`, `/ready`, a queued agent run, retry/failure behavior, and artifact retrieval.
 - [ ] Complete a database and artifact restore drill; confirm retention and alert delivery.
+- [ ] Configure `alarm_email`, confirm its SNS subscription, and tune CloudWatch thresholds from staging metrics.
 - [ ] Run a representative GPU training workload and record hardware, model revision, throughput, and cost.
 - [ ] Review the [security checklist](SECURITY.md) and confirm no development credentials or Docker daemon endpoints are publicly reachable.

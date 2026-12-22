@@ -25,7 +25,18 @@ def get_url() -> str:
     environment_url = os.environ.get("FORGELAB_DATABASE_URL") or os.environ.get("FORGELAB_DB_URL")
     if environment_url:
         return environment_url
-    if os.environ.get("FORGELAB_DB") or os.environ.get("FORGELAB_DB_PATH"):
+    if any(
+        os.environ.get(name)
+        for name in (
+            "FORGELAB_DATABASE_HOST",
+            "FORGELAB_DATABASE_PORT",
+            "FORGELAB_DATABASE_USERNAME",
+            "FORGELAB_DATABASE_PASSWORD",
+            "FORGELAB_DATABASE_NAME",
+            "FORGELAB_DB",
+            "FORGELAB_DB_PATH",
+        )
+    ):
         return get_configured_database_url(Path.cwd())
     return config.get_main_option("sqlalchemy.url") or "sqlite:///forgelab.db"
 

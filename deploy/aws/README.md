@@ -6,10 +6,11 @@ This Terraform configuration is a reviewable **reference template**, not a claim
 
 - Public Application Load Balancer with HTTPS, Cognito sign-in, and AWS WAF managed common rules and per-IP rate limiting.
 - API tasks pin the ALB signer, Cognito issuer/client, and exact API `FORGELAB_TRUSTED_ORIGINS`; state-changing browser requests from other origins are rejected.
-- Private ECS Fargate API and CPU-only training worker services.
+- Private ECS Fargate API and CPU-only training worker services, plus a one-shot migration task whose separate execution role can fetch only the RDS credential and whose application task role is unset.
 - Dedicated ECS EC2 capacity for agent workers. Each worker mounts the host Docker socket and host-visible `/app/runs`, `/app/worlds`, and `/app/sandbox-temp` directories so the existing no-network sandbox can launch with Docker bind mounts.
 - Private, encrypted, Multi-AZ RDS PostgreSQL with a Secrets Manager-managed password; TLS- and AUTH-enabled, Multi-AZ ElastiCache Redis with generated URLs injected from Secrets Manager; and a private, versioned S3 artifact bucket.
 - Immutable, scan-on-push ECR repositories for the API, agent worker, CPU training worker, and sandbox image. CloudWatch log groups retain logs for 90 days.
+- CloudWatch alarms for ALB errors/unhealthy targets, ECS service CPU and memory, RDS CPU/storage, and per-node Redis CPU/memory; optionally route alarm and recovery notifications to an SNS email subscription.
 
 The Docker socket is root-equivalent access to its EC2 host. Those instances must remain a dedicated, private worker pool; do not schedule unrelated tenants or public-facing workloads on them. ForgeLab's sandbox still disables container networking, but a worker-host compromise can control that host.
 
@@ -19,7 +20,7 @@ The Docker socket is root-equivalent access to its EC2 host. Those instances mus
 - A DNS name and an issued ACM certificate **in each target region**. Optionally provide a Route 53 hosted-zone ID to create an alias record.
 - A Cognito hosted-domain prefix unique within each target region. The template creates admin-managed user pools with optional TOTP MFA; self-registration is disabled.
 - A separate Terraform state bucket that is private, encrypted, and versioned. The S3 backend uses native state locking; keep state access restricted because it contains infrastructure metadata and Cognito client secrets.
-- A cost review before applying: two NAT gateways, a Multi-AZ database, a two-node Redis replication group, ALB, WAF, and log storage incur charges even while ECS desired counts are zero.
+- A cost review before applying: two NAT gateways, a Multi-AZ database, a two-node Redis replication group, ALB, WAF, CloudWatch alarms, and log storage incur charges even while ECS desired counts are zero.
 
 Do not commit credentials, `terraform.tfvars`, state files, or secret values. Put model-provider credentials in Secrets Manager and pass only their secret ARNs using `provider_secret_arns`. RDS manages the generated master password, and the Terraform state contains sensitive Redis auth material; keep the remote state bucket encrypted, versioned, and tightly access-controlled. This initial template uses the RDS master credential for application connectivity and migrations, so introduce a least-privilege application DB role before multi-tenant production use.
 
@@ -51,8 +52,19 @@ Do not commit credentials, `terraform.tfvars`, state files, or secret values. Pu
    ```
 
    Set `image_tag` to that exact tag in the local variables file before enabling services. ECR tags are immutable; publish each release under a new tag.
-6. First set `api_desired_count=1` and apply so the API can perform its Alembic initialization. Verify `/health`, `/ready`, Cognito sign-in, and unauthorized API rejection; then set the API count to at least two and enable the agent and training worker counts as needed. For example, start with one agent worker and zero training workers, then enable CPU training after validating job cost and resource limits.
-7. Create Cognito users administratively, verify WAF events and CloudWatch logs, submit a small sandboxed run, and perform a queued training smoke test before opening access to real users.
+6. Keep API and worker service counts at zero while registering the release task definitions. Run the migration task once in the private subnets; wait for it to stop and confirm its container exit code is `0`. The task runs ForgeLab's migration entry point using the RDS secret-injected connection, updates schema metadata, and has neither the application S3 task role nor permission to fetch Redis/provider secrets. Its Terraform output values provide the task definition ARN, private subnets, security group, and ECS cluster name needed for `aws ecs run-task`.
+
+   ```text
+   aws ecs run-task --region REGION --cluster CLUSTER_NAME --task-definition MIGRATION_TASK_DEFINITION_ARN --launch-type FARGATE --network-configuration "awsvpcConfiguration={subnets=[PRIVATE_SUBNET_1,PRIVATE_SUBNET_2],securityGroups=[APPLICATION_SECURITY_GROUP_ID],assignPublicIp=DISABLED}"
+   aws ecs wait tasks-stopped --region REGION --cluster CLUSTER_NAME --tasks TASK_ARN
+   aws ecs describe-tasks --region REGION --cluster CLUSTER_NAME --tasks TASK_ARN --query "tasks[0].containers[0].exitCode"
+   ```
+
+   Replace the placeholders with the regional Terraform outputs and the `taskArn` returned by `run-task`; continue only when the exit code is `0`.
+7. Only after migration succeeds, set the API count to at least two and enable agent/training workers as needed, then apply. Verify `/health`, `/ready`, Cognito sign-in, and unauthorized API rejection. For a schema-changing release, stop API and worker services before applying incompatible migrations; start services again only after confirming the migration result.
+8. Create Cognito users administratively, verify WAF events and CloudWatch logs, submit a small sandboxed run, and perform a queued training smoke test before opening access to real users.
+
+Set `alarm_email` in the regional variables file to enable email notifications. Confirm the SNS subscription from the recipient inbox after applying; alarms remain visible in CloudWatch if no email is configured. Review each threshold against the selected database/cache sizes and expected workload before opening production traffic.
 
 The first Terraform apply creates billable AWS resources even though services are stopped. Review `terraform destroy` carefully: RDS deletion protection and S3 `force_destroy=false` are intentional; retain database snapshots and artifact versions according to a separately approved data-retention policy.
 
@@ -62,7 +74,7 @@ The first Terraform apply creates billable AWS resources even though services ar
 - The training worker is CPU-only Fargate. GPU capacity, autoscaling by queue depth, realistic training throughput/cost, and GRPO service-level objectives are not provided.
 - Cognito authenticates users, but ForgeLab does not yet enforce roles, ownership, or tenant isolation on API resources. The current pool is appropriate only for a trusted single organization until those controls are implemented and tested.
 - The two regional stacks use independent databases, Redis instances, S3 buckets, and Cognito pools. They do not replicate data, share user identities, or fail over automatically.
-- The current API applies migrations during startup. The runbook's single-task migration gate reduces initial contention, but a dedicated migration release job is still needed for safer rolling upgrades.
-- CloudWatch log groups and WAF metrics are created, but provider-specific alarms, notifications, tested database/artifact restore, image-signing policy, and operational incident procedures still require configuration.
+- The AWS template now includes a one-shot migration task and disables API startup migrations in production. Operators must run and gate it manually; there is no automated release pipeline, and schema compatibility/rollback still require release-specific validation.
+- CloudWatch alarms and optional SNS email notifications are defined, but the recipient must confirm delivery and alarm thresholds must be tuned against staging traffic. Tested database/artifact restore, image-signing policy, and operational incident procedures still require completion.
 
 This template is not an authorization to provision resources. Apply it only after review and an explicit budget decision in the target AWS account.

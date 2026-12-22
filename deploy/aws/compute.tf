@@ -52,6 +52,29 @@ resource "aws_iam_role_policy" "task_secrets" {
   })
 }
 
+resource "aws_iam_role" "migration_execution" {
+  name               = "${var.stack_name}-${var.aws_region}-migration-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume_role.json
+}
+
+resource "aws_iam_role_policy_attachment" "migration_execution" {
+  role       = aws_iam_role.migration_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role_policy" "migration_secret" {
+  name = "read-database-secret"
+  role = aws_iam_role.migration_execution.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = aws_db_instance.main.master_user_secret[0].secret_arn
+    }]
+  })
+}
+
 resource "aws_iam_role" "runtime" {
   name               = "${var.stack_name}-${var.aws_region}-runtime"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume_role.json
@@ -223,10 +246,13 @@ resource "aws_ecs_task_definition" "api" {
   task_role_arn            = aws_iam_role.runtime.arn
 
   container_definitions = jsonencode([{
-    name         = "api"
-    image        = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
-    essential    = true
-    environment  = concat(local.common_environment, [{ name = "FORGELAB_BASE_DIR", value = "/app" }])
+    name      = "api"
+    image     = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
+    essential = true
+    environment = concat(local.common_environment, [
+      { name = "FORGELAB_BASE_DIR", value = "/app" },
+      { name = "FORGELAB_AUTO_MIGRATE", value = "false" }
+    ])
     secrets      = concat(local.database_password_secret, local.redis_connection_secrets)
     portMappings = [{ containerPort = 8000, protocol = "tcp" }]
     logConfiguration = {
@@ -238,6 +264,39 @@ resource "aws_ecs_task_definition" "api" {
       }
     }
   }])
+}
+
+resource "aws_ecs_task_definition" "migration" {
+  family                   = "${var.stack_name}-${var.aws_region}-migration"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "512"
+  memory                   = "1024"
+  execution_role_arn       = aws_iam_role.migration_execution.arn
+
+  container_definitions = jsonencode([{
+    name      = "migration"
+    image     = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
+    essential = true
+    command   = ["python", "-m", "forge.db.migrate"]
+    environment = concat(local.database_environment, [
+      { name = "FORGELAB_ENVIRONMENT", value = "production" }
+    ])
+    secrets = local.database_password_secret
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        "awslogs-group"         = aws_cloudwatch_log_group.migration.name
+        "awslogs-region"        = var.aws_region
+        "awslogs-stream-prefix" = "migration"
+      }
+    }
+  }])
+
+  depends_on = [
+    aws_iam_role_policy_attachment.migration_execution,
+    aws_iam_role_policy.migration_secret
+  ]
 }
 
 resource "aws_ecs_service" "api" {

@@ -183,3 +183,14 @@ variable "waf_rate_limit_per_5_minutes" {
     error_message = "The WAF rate limit must be between 100 and 2000000000 requests per five minutes."
   }
 }
+
+variable "alarm_email" {
+  description = "Optional email address for CloudWatch alarm notifications. The recipient must confirm the SNS subscription."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.alarm_email == "" || can(regex("^[^@ ]+@[^@ ]+\\.[^@ ]+$", var.alarm_email))
+    error_message = "alarm_email must be empty or a valid email address."
+  }
+}

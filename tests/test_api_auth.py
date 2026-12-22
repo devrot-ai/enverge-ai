@@ -78,3 +78,52 @@ def test_development_api_allows_requests_without_a_token(monkeypatch):
     response = TestClient(api_app.app).get("/api/v1/tasks")
 
     assert response.status_code == 200
+
+
+def test_auto_migrations_are_enabled_by_default_in_development(monkeypatch):
+    monkeypatch.setenv("FORGELAB_ENVIRONMENT", "development")
+    monkeypatch.delenv("FORGELAB_AUTO_MIGRATE", raising=False)
+
+    assert api_app._load_auto_migrate() is True
+
+
+def test_auto_migrations_are_disabled_by_default_in_production(monkeypatch):
+    monkeypatch.setenv("FORGELAB_ENVIRONMENT", "production")
+    monkeypatch.delenv("FORGELAB_AUTO_MIGRATE", raising=False)
+
+    assert api_app._load_auto_migrate() is False
+
+
+def test_production_cannot_enable_automatic_migrations(monkeypatch):
+    monkeypatch.setenv("FORGELAB_ENVIRONMENT", "production")
+    monkeypatch.setenv("FORGELAB_AUTO_MIGRATE", "true")
+
+    with pytest.raises(RuntimeError, match="outside development and test"):
+        api_app._load_auto_migrate()
+
+
+def test_auto_migration_setting_rejects_invalid_values(monkeypatch):
+    monkeypatch.setenv("FORGELAB_ENVIRONMENT", "development")
+    monkeypatch.setenv("FORGELAB_AUTO_MIGRATE", "sometimes")
+
+    with pytest.raises(RuntimeError, match="boolean value"):
+        api_app._load_auto_migrate()
+
+
+def test_readiness_fails_when_database_schema_is_not_up_to_date(monkeypatch):
+    class Session:
+        def execute(self, statement):
+            return None
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(api_app, "get_session", lambda database_url: Session())
+    monkeypatch.setattr(api_app, "check_schema", lambda database_url: {"up_to_date": False})
+    monkeypatch.delenv("FORGELAB_REDIS_URL", raising=False)
+    monkeypatch.delenv("FORGELAB_DEMO_REDIS_URL", raising=False)
+
+    response = TestClient(api_app.app).get("/ready")
+
+    assert response.status_code == 503
+    assert response.json()["checks"]["schema"] == "error"

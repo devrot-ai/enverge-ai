@@ -51,6 +51,7 @@ from forge.db.models import (
     RunRecord,
     TaskRecord,
     WorldRecord,
+    check_schema,
     get_configured_database_url,
     get_session,
     init_db,
@@ -80,6 +81,22 @@ def _load_api_auth_token() -> str | None:
     return token
 
 
+def _load_auto_migrate() -> bool:
+    environment = os.environ.get("FORGELAB_ENVIRONMENT", "development").strip().lower()
+    configured = os.environ.get("FORGELAB_AUTO_MIGRATE")
+    if configured is None:
+        return environment in {"development", "dev", "test"}
+
+    value = configured.strip().lower()
+    if value in {"0", "false", "no", "off"}:
+        return False
+    if value in {"1", "true", "yes", "on"}:
+        if environment not in {"development", "dev", "test"}:
+            raise RuntimeError("FORGELAB_AUTO_MIGRATE cannot be enabled outside development and test environments")
+        return True
+    raise RuntimeError("FORGELAB_AUTO_MIGRATE must be a boolean value")
+
+
 AUTH_MODE = os.environ.get("FORGELAB_AUTH_MODE", "token").strip().lower()
 if AUTH_MODE not in {"token", "aws_alb_oidc"}:
     raise RuntimeError("FORGELAB_AUTH_MODE must be 'token' or 'aws_alb_oidc'")
@@ -91,6 +108,7 @@ else:
     API_AUTH_TOKEN = _load_api_auth_token()
     ALB_OIDC_SETTINGS = None
     TRUSTED_ORIGINS = frozenset()
+AUTO_MIGRATE = _load_auto_migrate()
 
 
 class AgentRunJobRequest(BaseModel):
@@ -128,8 +146,12 @@ class TrainingJobRequest(BaseModel):
 BASE_DIR = Path(os.environ.get("FORGELAB_BASE_DIR", str(Path.cwd())))
 DATABASE_URL = get_configured_database_url(BASE_DIR)
 
-# Initialize database
-init_db(DATABASE_URL)
+# Local and test environments initialize their schema automatically. Production
+# upgrades run as a separate, serialized deployment task.
+if AUTO_MIGRATE:
+    init_db(DATABASE_URL)
+else:
+    logger.info("Automatic database migrations are disabled; run the migration release task before serving traffic")
 
 # Component instances
 artifact_store = create_artifact_store(BASE_DIR)
@@ -213,6 +235,12 @@ def readiness() -> JSONResponse:
         checks["database"] = "ok"
     except Exception:
         checks["database"] = "error"
+
+    try:
+        schema = check_schema(DATABASE_URL)
+        checks["schema"] = "ok" if schema["up_to_date"] else "error"
+    except Exception:
+        checks["schema"] = "error"
 
     redis_url = os.environ.get("FORGELAB_REDIS_URL") or os.environ.get("FORGELAB_DEMO_REDIS_URL")
     if redis_url:

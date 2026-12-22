@@ -47,3 +47,23 @@ output "ecs_cluster_name" {
   description = "ECS cluster hosting the API, sandbox workers, and CPU training workers."
   value       = aws_ecs_cluster.main.name
 }
+
+output "migration_task_definition_arn" {
+  description = "Run this one-shot task and require exit code zero before starting API or worker services."
+  value       = aws_ecs_task_definition.migration.arn
+}
+
+output "private_subnet_ids" {
+  description = "Private subnet IDs for one-shot migration tasks."
+  value       = aws_subnet.private[*].id
+}
+
+output "application_security_group_id" {
+  description = "Security group that permits private service access to PostgreSQL for migration tasks."
+  value       = aws_security_group.app.id
+}
+
+output "alarm_topic_arn" {
+  description = "SNS topic for CloudWatch alerts; set alarm_email and confirm the subscription to receive email notifications."
+  value       = aws_sns_topic.alerts.arn
+}

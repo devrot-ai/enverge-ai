@@ -148,6 +148,11 @@ resource "aws_cloudwatch_log_group" "api" {
   retention_in_days = 90
 }
 
+resource "aws_cloudwatch_log_group" "migration" {
+  name              = "/forgelab/${var.stack_name}/${var.aws_region}/migration"
+  retention_in_days = 90
+}
+
 resource "aws_cloudwatch_log_group" "agent_worker" {
   name              = "/forgelab/${var.stack_name}/${var.aws_region}/agent-worker"
   retention_in_days = 90

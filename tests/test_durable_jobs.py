@@ -455,7 +455,7 @@ def test_readiness_reports_configured_local_dependencies(monkeypatch):
     assert response.json() == {
         "status": "ready",
         "version": api.__version__,
-        "checks": {"database": "ok", "queue": "not_configured", "artifacts": "ok"},
+        "checks": {"database": "ok", "schema": "ok", "queue": "not_configured", "artifacts": "ok"},
     }
 
 
@@ -466,6 +466,7 @@ def test_readiness_returns_503_when_database_is_unavailable(monkeypatch):
         raise OSError("database offline")
 
     monkeypatch.setattr(api, "get_session", unavailable_database)
+    monkeypatch.setattr(api, "check_schema", unavailable_database)
     monkeypatch.setattr(api.artifact_store, "check_readiness", lambda: None, raising=False)
     monkeypatch.delenv("FORGELAB_REDIS_URL", raising=False)
     monkeypatch.delenv("FORGELAB_DEMO_REDIS_URL", raising=False)
@@ -473,7 +474,12 @@ def test_readiness_returns_503_when_database_is_unavailable(monkeypatch):
     response = TestClient(api.app).get("/ready")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"database": "error", "queue": "not_configured", "artifacts": "ok"}
+    assert response.json()["checks"] == {
+        "database": "error",
+        "schema": "error",
+        "queue": "not_configured",
+        "artifacts": "ok",
+    }
 
 
 def test_readiness_checks_redis_when_configured(monkeypatch):
@@ -490,7 +496,7 @@ def test_readiness_checks_redis_when_configured(monkeypatch):
     response = TestClient(api.app).get("/ready")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"database": "ok", "queue": "error", "artifacts": "ok"}
+    assert response.json()["checks"] == {"database": "ok", "schema": "ok", "queue": "error", "artifacts": "ok"}
 
 
 def test_readiness_reports_artifact_store_failures(monkeypatch):
@@ -505,4 +511,9 @@ def test_readiness_reports_artifact_store_failures(monkeypatch):
     response = TestClient(api.app).get("/ready")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"database": "ok", "queue": "not_configured", "artifacts": "error"}
+    assert response.json()["checks"] == {
+        "database": "ok",
+        "schema": "ok",
+        "queue": "not_configured",
+        "artifacts": "error",
+    }

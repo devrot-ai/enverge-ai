@@ -20,6 +20,9 @@ locals {
     { name = "FORGELAB_JOB_QUEUE", value = "forgelab" },
     { name = "FORGELAB_TRAINING_QUEUE", value = "forgelab-training" },
   ]
+  database_environment = [
+    for entry in local.common_environment : entry if startswith(entry.name, "FORGELAB_DATABASE_")
+  ]
   database_password_secret = [
     {
       name      = "FORGELAB_DATABASE_PASSWORD"
