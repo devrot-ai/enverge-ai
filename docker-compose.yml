@@ -108,6 +108,8 @@ services:
       POSTGRES_DB: forgelab
       POSTGRES_USER: forgelab
       POSTGRES_PASSWORD: forgelab
+    ports:
+      - "127.0.0.1:15432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -119,6 +121,8 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:16379:6379"
     volumes:
       - redis-data:/data
     healthcheck:

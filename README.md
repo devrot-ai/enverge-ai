@@ -158,7 +158,7 @@ The Compose stack starts the API, sandbox worker, and CPU-only GRPO worker with 
 docker compose up --build
 ```
 
-The API is available at `http://localhost:8000` and RustFS's console at `http://localhost:9001`. This local-only stack runs a privileged Docker-in-Docker service so the worker can launch sandbox containers; do not expose or deploy that configuration as-is. RustFS's disk-check bypass is enabled only because the local named volumes share one physical Docker disk; production must use distinct storage devices. Compose uses development-only database and object-store credentials; replace them and provision production credentials and buckets through your deployment platform.
+The API is available at `http://localhost:8000` and RustFS's console at `http://localhost:9001`. Host tools can reach PostgreSQL at `127.0.0.1:15432` and Redis at `127.0.0.1:16379`; both ports are bound to loopback, while containers use the standard internal ports. This local-only stack runs a privileged Docker-in-Docker service so the worker can launch sandbox containers; do not expose or deploy that configuration as-is. RustFS's disk-check bypass is enabled only because the local named volumes share one physical Docker disk; production must use distinct storage devices. Compose uses development-only database and object-store credentials; replace them and provision production credentials and buckets through your deployment platform.
 
 Use `GET /health` for API liveness and `GET /ready` for readiness. Readiness checks PostgreSQL, the configured artifact store, and Redis when a queue URL is set; it returns `503` if any configured dependency is unavailable. The Compose API health check uses `/ready`.
 
@@ -268,10 +268,9 @@ The suite covers the API, world generation, agents, evaluation, sandbox, trainin
 
 ## What's Next
 
-- Automate the verified PostgreSQL, Redis, RustFS, and sandbox workflow in CI.
-- Validate live PostgreSQL migrations and S3-compatible artifacts in CI.
-- Add SFT/DPO durable jobs or PPO only after real trainer and weight-update acceptance tests.
-- Add MLflow/W&B experiment tracking.
+- Add managed deployment templates and operational guidance for secrets, backups, retention, and alerts.
+- Validate GPU-backed training at realistic scale and document its resource and cost profile.
+- Implement PPO only after it has a real trainer and weight-update acceptance tests.
 
 For the full roadmap see [ROADMAP.md](docs/ROADMAP.md).
 
