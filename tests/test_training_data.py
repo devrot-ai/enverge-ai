@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from forge.db.models import RunRecord, TaskRecord
+from forge.db.models import JobRecord, RunRecord, TaskRecord, get_database_url, get_session, init_db
 from forge.training.data import prepare_verified_dpo_pairs, prepare_verified_grpo_samples
 
 os.environ.setdefault("USE_TF", "0")
@@ -33,6 +33,7 @@ def _training_record(*, run_id, task_id, passed=1, verified=True, task_metadata=
     )
     task = TaskRecord(
         task_id=task_id,
+        category="bug_repair",
         description=f"Fix {task_id}",
         metadata_json=json.dumps({"metadata": task_metadata or {}}),
     )
@@ -166,6 +167,83 @@ def test_trl_grpo_updates_a_tiny_local_model(tmp_path):
     assert result["run_ids"] == ["run-0", "run-1"]
     assert any(not torch.equal(before, after) for before, after in zip(initial_parameters, model.parameters()))
     assert (tmp_path / "trained-model" / "config.json").exists()
+
+
+@pytest.mark.integration
+def test_worker_processes_queued_grpo_and_persists_trained_artifact(tmp_path, monkeypatch):
+    torch, model, tokenizer = _tiny_model_bundle()
+    database_url = get_database_url(tmp_path / "grpo-worker.db")
+    artifact_root = tmp_path / "artifacts"
+    monkeypatch.setenv("FORGELAB_DATABASE_URL", database_url)
+    monkeypatch.setenv("FORGELAB_BASE_DIR", str(tmp_path))
+    monkeypatch.setenv("FORGELAB_ARTIFACT_STORE", "local")
+    monkeypatch.setenv("FORGELAB_ARTIFACT_DIR", str(artifact_root))
+    init_db(database_url).close()
+
+    training_records = [
+        _training_record(run_id="run-train-0", task_id="train-0"),
+        _training_record(run_id="run-train-1", task_id="train-1"),
+        _training_record(run_id="run-holdout", task_id="holdout", task_metadata={"split": "test"}),
+        _training_record(run_id="run-failed", task_id="failed", passed=0, verified=False),
+    ]
+    job_id = "job-grpo-worker-e2e"
+    payload = {
+        "algorithm": "grpo",
+        "run_ids": [run.run_id for run, _ in training_records],
+        "held_out_task_ids": [],
+        "model_name": "tiny-local-test-model",
+        "model_revision": None,
+        "learning_rate": 1e-3,
+        "max_steps": 1,
+        "num_generations": 2,
+        "max_prompt_length": 8,
+        "max_completion_length": 3,
+        "seed": 19,
+    }
+    session = get_session(database_url)
+    try:
+        for run, task in training_records:
+            session.add(task)
+            session.add(run)
+        session.add(
+            JobRecord(
+                job_id=job_id,
+                job_type="grpo_train",
+                status="queued",
+                payload_json=json.dumps(payload),
+                max_attempts=1,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    initial_parameters = [parameter.detach().clone() for parameter in model.parameters()]
+    from forge.jobs import worker
+    from forge.training.trl_integration import train_verified_grpo
+
+    def train_with_local_fixture(samples, config):
+        return train_verified_grpo(samples, config, model=model, processing_class=tokenizer)
+
+    monkeypatch.setattr(worker, "train_verified_grpo", train_with_local_fixture)
+    result = worker.process_job(job_id)
+
+    assert result["status"] == "succeeded"
+    assert any(not torch.equal(before, after) for before, after in zip(initial_parameters, model.parameters()))
+    session = get_session(database_url)
+    try:
+        job = session.query(JobRecord).filter_by(job_id=job_id).one()
+        persisted_result = json.loads(job.result_json)
+        assert job.status == "succeeded"
+        assert job.attempts == 1
+        assert set(persisted_result["run_ids"]) == {"run-train-0", "run-train-1"}
+        assert persisted_result["model_uri"].startswith("file:")
+    finally:
+        session.close()
+
+    model_artifacts = artifact_root / "models" / job_id
+    assert (model_artifacts / "config.json").exists()
+    assert any(path.is_file() and path.name != "config.json" for path in model_artifacts.iterdir())
 
 
 @pytest.mark.integration

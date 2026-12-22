@@ -272,6 +272,31 @@ def get_configured_database_url(base_dir: str | os.PathLike[str] | None = None) 
     configured_url = os.environ.get("FORGELAB_DATABASE_URL") or os.environ.get("FORGELAB_DB_URL")
     if configured_url:
         return get_database_url(configured_url)
+    database_host = os.environ.get("FORGELAB_DATABASE_HOST")
+    if database_host:
+        database_username = os.environ.get("FORGELAB_DATABASE_USERNAME")
+        database_password = os.environ.get("FORGELAB_DATABASE_PASSWORD")
+        database_name = os.environ.get("FORGELAB_DATABASE_NAME")
+        if not database_username or not database_password or not database_name:
+            raise RuntimeError(
+                "FORGELAB_DATABASE_HOST requires FORGELAB_DATABASE_USERNAME, "
+                "FORGELAB_DATABASE_PASSWORD, and FORGELAB_DATABASE_NAME"
+            )
+        try:
+            database_port = int(os.environ.get("FORGELAB_DATABASE_PORT", "5432"))
+        except ValueError as exc:
+            raise ValueError("FORGELAB_DATABASE_PORT must be a positive integer") from exc
+        if database_port < 1:
+            raise ValueError("FORGELAB_DATABASE_PORT must be a positive integer")
+        return URL.create(
+            "postgresql+psycopg",
+            username=database_username,
+            password=database_password,
+            host=database_host,
+            port=database_port,
+            database=database_name,
+            query={"sslmode": "require"},
+        ).render_as_string(hide_password=False)
     database_path = Path(os.environ.get("FORGELAB_DB") or os.environ.get("FORGELAB_DB_PATH") or "forgelab.db")
     if base_dir is not None and not database_path.is_absolute():
         database_path = Path(base_dir) / database_path

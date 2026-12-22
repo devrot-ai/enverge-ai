@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+
+dnf install -y awscli-2
+
+cat >> /etc/ecs/ecs.config <<'EOF'
+ECS_CLUSTER=${cluster_name}
+ECS_ENABLE_CONTAINER_METADATA=true
+EOF
+
+getent group 1000 >/dev/null || groupadd --gid 1000 forgelab
+mkdir -p /app/runs /app/worlds /app/sandbox-temp /var/lib/forgelab
+chown 1000:1000 /app/runs /app/worlds /app/sandbox-temp
+chmod 0770 /app/runs /app/worlds /app/sandbox-temp
+
+cat > /usr/local/sbin/forgelab-pull-sandbox <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+rm -f /var/lib/forgelab/sandbox-ready
+aws ecr get-login-password --region '${region}' | docker login \
+  --username AWS --password-stdin '${registry_host}'
+docker pull '${sandbox_image}'
+docker tag '${sandbox_image}' forgelab/sandbox:python3.11
+touch /var/lib/forgelab/sandbox-ready
+SCRIPT
+chmod 0755 /usr/local/sbin/forgelab-pull-sandbox
+
+mkdir -p /etc/systemd/system/docker.service.d
+cat > /etc/systemd/system/docker.service.d/forgelab-socket.conf <<'DOCKER'
+[Service]
+ExecStartPost=/usr/bin/chgrp 1000 /var/run/docker.sock
+ExecStartPost=/usr/bin/chmod 0660 /var/run/docker.sock
+DOCKER
+
+cat > /etc/systemd/system/forgelab-sandbox-image.service <<'UNIT'
+[Unit]
+Description=Pull and prepare the ForgeLab sandbox image
+After=cloud-final.service docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/forgelab-pull-sandbox
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable docker.service forgelab-sandbox-image.service
+systemctl start --no-block forgelab-sandbox-image.service

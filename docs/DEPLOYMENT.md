@@ -2,6 +2,8 @@
 
 This guide describes the production controls ForgeLab deployments need; it is not a cloud deployment template or a certification of any managed provider. The Docker Compose stack is for local development only. It includes development credentials and a privileged Docker-in-Docker service and must not be exposed as a production stack.
 
+For AWS, see the [regional Terraform reference template](../deploy/aws/README.md). It targets independent Mumbai and Northern Virginia stacks and lists the staging checks and remaining production gaps.
+
 ## Service layout
 
 - Run the FastAPI service, agent-run worker, and training worker as separate services. Scale each independently and keep the workers off public ingress.
@@ -11,7 +13,7 @@ This guide describes the production controls ForgeLab deployments need; it is no
 
 ## Access and secrets
 
-- Keep the API private or enforce authentication and authorization at a trusted gateway until application-level authentication is implemented and tested. CORS settings do not authenticate callers.
+- For a standalone deployment, set `FORGELAB_ENVIRONMENT=production`, `FORGELAB_AUTH_MODE=token`, and a random `FORGELAB_API_TOKEN` of at least 32 ASCII characters. For AWS ALB OIDC, set `FORGELAB_AUTH_MODE=aws_alb_oidc`, `FORGELAB_TRUSTED_ORIGINS`, `FORGELAB_ALB_REGION`, `FORGELAB_ALB_EXPECTED_SIGNER_ARN`, `FORGELAB_ALB_EXPECTED_ISSUER`, and `FORGELAB_ALB_EXPECTED_CLIENT_ID`; the API verifies the signed `x-amzn-oidc-data` JWT and fails closed if the regional signing key cannot be fetched. State-changing OIDC requests must carry an allowed HTTPS `Origin` to reduce CSRF risk. Do not trust the unsigned `x-amzn-oidc-identity` header. Keep the service reachable only through the authenticated ALB; `/health` and `/ready` remain public for probes. ForgeLab identifies the authenticated subject but does not yet enforce per-user roles or tenant ownership, so multi-tenant public access remains unsupported. CORS settings do not authenticate callers.
 - Put database, Redis, object-store, and model-provider credentials in the deployment platform's secret manager. Do not bake them into images, commit `.env` files, or place credentials in job payloads.
 - Use separate least-privilege service identities for API, agent workers, and training workers. Grant object-store access only to the required bucket and rotate credentials using the provider's secret-management process.
 - Restrict inbound traffic to the API and outbound traffic to only the dependencies each service needs. Agent code continues to run in the existing no-network sandbox; model downloads belong to the separate training worker.
@@ -41,7 +43,7 @@ This guide describes the production controls ForgeLab deployments need; it is no
 ## Pre-release checklist
 
 - [ ] Select a cloud/provider and create private PostgreSQL, Redis, object storage, secret, and compute resources.
-- [ ] Configure authentication at the application or trusted gateway before public access; verify authorization and rate limits.
+- [ ] Configure either production bearer-token mode or AWS ALB OIDC mode; verify bad signatures, wrong signer/client, and missing identities are rejected, and add role/tenant authorization before multi-tenant public access.
 - [ ] Build and scan immutable API, worker, training, and sandbox images; keep the sandbox image and policies pinned.
 - [ ] Run migrations once, deploy the API and workers, and verify `/health`, `/ready`, a queued agent run, retry/failure behavior, and artifact retrieval.
 - [ ] Complete a database and artifact restore drill; confirm retention and alert delivery.

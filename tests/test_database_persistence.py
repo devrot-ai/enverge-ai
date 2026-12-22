@@ -116,6 +116,38 @@ def test_database_url_supports_sqlite_paths_and_postgresql_urls(tmp_path):
     assert get_database_url(tmp_path / "forgelab.db").startswith("sqlite:")
 
 
+def test_database_url_can_be_built_from_secret_injected_fields(monkeypatch):
+    from forge.db.models import get_configured_database_url
+
+    monkeypatch.delenv("FORGELAB_DATABASE_URL", raising=False)
+    monkeypatch.delenv("FORGELAB_DB_URL", raising=False)
+    monkeypatch.setenv("FORGELAB_DATABASE_HOST", "postgres.internal")
+    monkeypatch.setenv("FORGELAB_DATABASE_USERNAME", "forgelab")
+    monkeypatch.setenv("FORGELAB_DATABASE_PASSWORD", "pa@ss/word")
+    monkeypatch.setenv("FORGELAB_DATABASE_NAME", "forgelab")
+    monkeypatch.setenv("FORGELAB_DATABASE_PORT", "5432")
+
+    assert get_configured_database_url() == (
+        "postgresql+psycopg://forgelab:pa%40ss%2Fword@postgres.internal:5432/forgelab?sslmode=require"
+    )
+
+
+def test_database_url_rejects_incomplete_secret_injected_fields(monkeypatch):
+    import pytest
+
+    from forge.db.models import get_configured_database_url
+
+    monkeypatch.delenv("FORGELAB_DATABASE_URL", raising=False)
+    monkeypatch.delenv("FORGELAB_DB_URL", raising=False)
+    monkeypatch.setenv("FORGELAB_DATABASE_HOST", "postgres.internal")
+    monkeypatch.setenv("FORGELAB_DATABASE_USERNAME", "forgelab")
+    monkeypatch.delenv("FORGELAB_DATABASE_PASSWORD", raising=False)
+    monkeypatch.setenv("FORGELAB_DATABASE_NAME", "forgelab")
+
+    with pytest.raises(RuntimeError, match="FORGELAB_DATABASE_PASSWORD"):
+        get_configured_database_url()
+
+
 def test_postgresql_engine_uses_a_bounded_connection_timeout(monkeypatch):
     from forge.db import models
 

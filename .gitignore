@@ -63,3 +63,14 @@ node_modules/
 out/
 dist/
 *.tsbuildinfo
+
+# Terraform
+**/.terraform/*
+**/terraform.tfstate
+**/terraform.tfstate.backup
+**/terraform.tfvars
+**/terraform.tfvars.json
+**/*.plan
+**/crash.log
+**/override.tf
+**/*_override.tf

@@ -126,3 +126,26 @@ jobs:
 
       - name: Verify real trainer weight updates
         run: pytest tests/test_training_data.py -m integration -v --tb=short
+
+  infrastructure-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Check Terraform formatting
+        working-directory: deploy/aws
+        run: terraform fmt -check -recursive
+
+      - name: Initialize providers without a remote backend
+        working-directory: deploy/aws
+        run: terraform init -backend=false -input=false
+
+      - name: Validate AWS infrastructure schema
+        working-directory: deploy/aws
+        run: terraform validate -no-color

@@ -114,6 +114,15 @@ Trajectories record all agent interactions but exclude:
 
 ## Infrastructure Security
 
+### Main API Authentication
+
+- `FORGELAB_AUTH_MODE=token` uses `FORGELAB_API_TOKEN`; when configured, protected routes require an exact `Authorization: Bearer <token>` match. Outside development/test, a token of at least 32 ASCII characters is required.
+- `FORGELAB_AUTH_MODE=aws_alb_oidc` validates the signed `x-amzn-oidc-data` JWT using the regional ALB key and checks the configured ALB signer ARN, OIDC issuer, client ID, and expiration. Never identify callers from the unsigned `x-amzn-oidc-identity` header.
+- AWS OIDC mode requires `FORGELAB_ALB_REGION`, `FORGELAB_ALB_EXPECTED_SIGNER_ARN`, `FORGELAB_ALB_EXPECTED_ISSUER`, `FORGELAB_ALB_EXPECTED_CLIENT_ID`, and an exact `FORGELAB_TRUSTED_ORIGINS` HTTPS allowlist; the API fails closed when configuration or key verification is unavailable.
+- State-changing AWS OIDC requests must carry an allowed `Origin`, reducing CSRF risk from Cognito's ALB session cookie. Keep the API same-origin unless additional origins are explicitly reviewed.
+- `/health` and `/ready` are public for service probes. Verified identity is available as `request.state.user_id`, but the API does not yet enforce per-user roles or tenant ownership; keep the service private until those policies exist.
+- The separate Vercel demo API is not covered by this token middleware and relies on its own public-demo controls.
+
 ### Public Demo Quotas
 
 - Set `FORGELAB_DEMO_REDIS_URL` to a shared Redis service when deploying multiple serverless instances.
@@ -140,6 +149,7 @@ Before running ForgeLab in production:
 - [ ] Docker daemon is running and accessible
 - [ ] Sandbox policy settings are appropriate for your environment
 - [ ] API keys are set via environment variables
+- [ ] A production API authentication mode is explicitly configured, with bearer-token or signed AWS ALB OIDC validation enabled
 - [ ] `.env` file is not committed to version control
 - [ ] Database file permissions are restricted
 - [ ] Network isolation is verified for agent containers

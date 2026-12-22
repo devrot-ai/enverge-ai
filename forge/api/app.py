@@ -7,6 +7,7 @@ separate worker so the API doesn't block.
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -16,15 +17,25 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from redis import Redis
 from sqlalchemy import text, update
 from sqlalchemy.engine import CursorResult
+from starlette.concurrency import run_in_threadpool
 
 from forge import __version__
 from forge.agents.mock_agent import MockAgent
+from forge.api.auth import (
+    AwsAlbKeyUnavailableError,
+    AwsAlbOidcSettings,
+    InvalidAwsAlbTokenError,
+    load_aws_alb_oidc_settings,
+    load_trusted_origins,
+    normalize_trusted_origin,
+    verify_aws_alb_oidc_token,
+)
 from forge.core.schemas import (
     AgentConfig,
     RunConfig,
@@ -53,6 +64,33 @@ from forge.validators.world_validator import TaskValidator, WorldValidator
 from forge.world_factory.generator import WorldGenerator
 
 logger = logging.getLogger(__name__)
+
+
+def _load_api_auth_token() -> str | None:
+    environment = os.environ.get("FORGELAB_ENVIRONMENT", "development").strip().lower()
+    token = os.environ.get("FORGELAB_API_TOKEN", "").strip()
+    if not token:
+        if environment not in {"development", "dev", "test"}:
+            raise RuntimeError("FORGELAB_API_TOKEN must be configured outside development and test environments")
+        return None
+    if not token.isascii():
+        raise RuntimeError("FORGELAB_API_TOKEN must contain only ASCII characters")
+    if len(token) < 32:
+        raise RuntimeError("FORGELAB_API_TOKEN must contain at least 32 characters")
+    return token
+
+
+AUTH_MODE = os.environ.get("FORGELAB_AUTH_MODE", "token").strip().lower()
+if AUTH_MODE not in {"token", "aws_alb_oidc"}:
+    raise RuntimeError("FORGELAB_AUTH_MODE must be 'token' or 'aws_alb_oidc'")
+if AUTH_MODE == "aws_alb_oidc":
+    API_AUTH_TOKEN = None
+    ALB_OIDC_SETTINGS: AwsAlbOidcSettings | None = load_aws_alb_oidc_settings()
+    TRUSTED_ORIGINS = load_trusted_origins()
+else:
+    API_AUTH_TOKEN = _load_api_auth_token()
+    ALB_OIDC_SETTINGS = None
+    TRUSTED_ORIGINS = frozenset()
 
 
 class AgentRunJobRequest(BaseModel):
@@ -109,6 +147,47 @@ app = FastAPI(
     description="Generate coding tasks and evaluate agents.",
     version=__version__,
 )
+
+
+@app.middleware("http")
+async def require_api_authentication(request: Request, call_next):
+    if request.url.path in {"/health", "/ready"} or request.method == "OPTIONS":
+        return await call_next(request)
+
+    if AUTH_MODE == "aws_alb_oidc":
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            origin = normalize_trusted_origin(request.headers.get("origin", ""))
+            if origin not in TRUSTED_ORIGINS:
+                return JSONResponse(status_code=403, content={"detail": "Request origin is not allowed"})
+        oidc_token = request.headers.get("x-amzn-oidc-data", "")
+        if not oidc_token or ALB_OIDC_SETTINGS is None:
+            return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+        try:
+            claims = await run_in_threadpool(verify_aws_alb_oidc_token, oidc_token, ALB_OIDC_SETTINGS)
+        except InvalidAwsAlbTokenError:
+            return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+        except AwsAlbKeyUnavailableError:
+            return JSONResponse(status_code=503, content={"detail": "Authentication verification unavailable"})
+        request.state.authenticated_user = claims
+        request.state.user_id = claims["sub"]
+        return await call_next(request)
+
+    api_token = API_AUTH_TOKEN
+    if api_token is None:
+        return await call_next(request)
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied_token = authorization.partition(" ")
+    valid_token = separator and scheme.lower() == "bearer" and supplied_token and supplied_token.isascii()
+    valid_token = bool(
+        valid_token and supplied_token == supplied_token.strip() and hmac.compare_digest(supplied_token, api_token)
+    )
+    if not valid_token:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Authentication required"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return await call_next(request)
 
 
 # ---------------------------------------------------------------------------

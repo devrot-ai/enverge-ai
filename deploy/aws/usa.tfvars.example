@@ -1,0 +1,13 @@
+aws_region            = "us-east-1"
+stack_name            = "forgelab-usa"
+environment           = "production"
+api_domain            = "api-usa.example.com"
+acm_certificate_arn   = "arn:aws:acm:us-east-1:123456789012:certificate/replace-me"
+route53_zone_id       = ""
+cognito_domain_prefix = "forgelab-usa-prod-replace-me"
+
+api_desired_count             = 0
+agent_worker_desired_count    = 0
+training_worker_desired_count = 0
+
+provider_secret_arns = {}

@@ -481,9 +481,12 @@
 
 - [x] Smoke-test the Compose sandbox and complete a pinned one-step SFT job with artifacts stored in RustFS
 - [x] Validate PostgreSQL initialization and job delivery plus S3-compatible artifact round trips in CI (`service-integration`)
-- [ ] Verify a queued end-to-end GRPO job through the worker and confirm its persisted model artifacts
+- [x] Verify a queued SQLite GRPO job through the worker, including a tiny-model weight update and persisted local model artifacts
 - [ ] Provision production database, object-store, queue, credentials, observability, and GPU capacity
-- [ ] Complete production API authentication, provider deployment templates, and tested backup/restore procedures
+- [x] Add production-required bearer-token and signed AWS ALB OIDC authentication modes, while retaining public health probes
+- [x] Add an AWS Terraform reference template for independent Mumbai and Northern Virginia stacks
+- [ ] Apply and validate the AWS template in staging; test backups, restores, alert delivery, and regional operations
+- [ ] Add per-user roles and tenant ownership checks before multi-user public access
 - [ ] Add further algorithm support only with a real trainer and a weight-update acceptance test; PPO remains unsupported
 
 ---
