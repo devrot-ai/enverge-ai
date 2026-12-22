@@ -214,12 +214,13 @@ Environment variables:
 |---|---|---|
 | `FORGELAB_ENVIRONMENT` | `development` | Runtime environment; non-development environments require API authentication |
 | `FORGELAB_AUTH_MODE` | `token` | API authentication (`token` or `aws_alb_oidc`) |
-| `FORGELAB_API_TOKEN` | | Shared bearer token for `token` mode; at least 32 ASCII characters and required outside development/test |
+| `FORGELAB_API_TOKEN` | | Shared bearer token for single-tenant `token` mode; at least 32 ASCII characters and required outside development/test |
 | `FORGELAB_TRUSTED_ORIGINS` | | Comma-separated HTTPS origins allowed to make state-changing AWS OIDC requests |
 | `FORGELAB_ALB_REGION` | | AWS region used to retrieve the ALB signing key in `aws_alb_oidc` mode |
 | `FORGELAB_ALB_EXPECTED_SIGNER_ARN` | | Exact Application Load Balancer ARN expected to sign OIDC claims |
 | `FORGELAB_ALB_EXPECTED_ISSUER` | | HTTPS issuer configured in the ALB OIDC action |
 | `FORGELAB_ALB_EXPECTED_CLIENT_ID` | | OIDC client ID expected in the signed ALB claim header |
+| `FORGELAB_ALB_ALLOWED_SUBJECTS` | | Comma-separated OIDC `sub` allowlist; resources are scoped to each subject |
 | `FORGELAB_DATABASE_URL` | `sqlite:///./forgelab.db` | Database connection URL |
 | `FORGELAB_DATABASE_HOST` | | Managed PostgreSQL host; enables component-based URL construction when no full URL is set |
 | `FORGELAB_DATABASE_USERNAME` | | PostgreSQL username for component-based connection configuration |
@@ -262,7 +263,7 @@ Environment variables:
 
 Without Redis, demo quotas remain process-local. Configure a shared Redis service for a global quota; requests fail closed with `503` if that configured service is unavailable. Keep its URL in deployment secrets.
 
-The main FastAPI service supports a shared bearer token or AWS Application Load Balancer OIDC. In production, set `FORGELAB_ENVIRONMENT=production` and either use `FORGELAB_AUTH_MODE=token` with a random `FORGELAB_API_TOKEN` of at least 32 ASCII characters, or use `FORGELAB_AUTH_MODE=aws_alb_oidc` with all four `FORGELAB_ALB_*` settings and `FORGELAB_TRUSTED_ORIGINS`. OIDC mode verifies the ALB's signed `x-amzn-oidc-data` claim against the regional public key and pins its signer ARN, issuer, and client ID; it does not trust the unsigned identity header. State-changing OIDC requests require an exact trusted HTTPS `Origin`, `/health` and `/ready` remain public, and the separate Vercel demo API uses its own quota controls. OIDC identifies the caller on the request, but ForgeLab does not yet enforce per-user roles or tenant ownership; keep the API private and add those policies before multi-tenant access.
+The main FastAPI service supports a shared bearer token or AWS Application Load Balancer OIDC. In production, set `FORGELAB_ENVIRONMENT=production` and either use `FORGELAB_AUTH_MODE=token` with a random `FORGELAB_API_TOKEN` of at least 32 ASCII characters, or use `FORGELAB_AUTH_MODE=aws_alb_oidc` with the ALB settings, `FORGELAB_ALB_ALLOWED_SUBJECTS`, and `FORGELAB_TRUSTED_ORIGINS`. OIDC mode verifies the ALB's signed `x-amzn-oidc-data` claim against the regional public key and pins its signer ARN, issuer, and client ID; it does not trust the unsigned identity header. Worlds, tasks, runs, experiments, jobs, curriculum records, and training inputs are scoped to the verified subject; legacy ownerless rows remain inaccessible until explicitly assigned. State-changing OIDC requests require an exact trusted HTTPS `Origin`, `/health` and `/ready` remain public, and the separate Vercel demo API uses its own quota controls. Roles, administrator access, and shared workspaces are not implemented. Token mode remains single-tenant.
 
 Use SQLite for local development or a PostgreSQL URL for a shared deployment. ForgeLab applies schema changes through Alembic; a complete existing SQLite schema is adopted without copying records, while partial or unknown schemas stop startup rather than being reset. Older `FORGELAB_DB` and `FORGELAB_DB_PATH` path settings remain supported for SQLite. Set `FORGELAB_ARTIFACT_STORE=s3` for durable multi-instance artifacts; world directories and run results are kept in the configured bucket, while active workspaces remain local and temporary.
 
@@ -284,7 +285,7 @@ The suite covers the API, world generation, agents, evaluation, sandbox, trainin
 ## What's Next
 
 - Apply and validate the AWS template in staging in both independent regions, including backup restoration and alert delivery.
-- Add role/tenant authorization before multi-user public access; the current Cognito setup authenticates users but does not isolate their data.
+- Add role-based administration and shared-workspace policies only if needed; per-subject ownership is enforced, but user roles are not implemented.
 - Validate GPU-backed training at realistic scale and document its resource and cost profile.
 - Implement PPO only after it has a real trainer and weight-update acceptance tests.
 

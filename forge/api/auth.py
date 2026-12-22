@@ -87,6 +87,17 @@ def load_trusted_origins() -> frozenset[str]:
     return frozenset(origin for origin in normalized if origin is not None)
 
 
+def load_allowed_oidc_subjects() -> frozenset[str]:
+    """Load the explicit OIDC subject allowlist required by production deployments."""
+    configured = os.environ.get("FORGELAB_ALB_ALLOWED_SUBJECTS", "")
+    subjects = [subject.strip() for subject in configured.split(",")]
+    if not subjects or any(not re.fullmatch(r"[^\s,]{1,256}", subject) for subject in subjects):
+        raise RuntimeError("FORGELAB_ALB_ALLOWED_SUBJECTS must contain comma-separated OIDC subject IDs")
+    if len(set(subjects)) != len(subjects):
+        raise RuntimeError("FORGELAB_ALB_ALLOWED_SUBJECTS must not contain duplicate subject IDs")
+    return frozenset(subjects)
+
+
 @lru_cache(maxsize=32)
 def _load_alb_public_key(region: str, key_id: str) -> bytes:
     global _last_key_fetch_at
@@ -151,6 +162,7 @@ __all__ = [
     "AwsAlbKeyUnavailableError",
     "AwsAlbOidcSettings",
     "InvalidAwsAlbTokenError",
+    "load_allowed_oidc_subjects",
     "load_aws_alb_oidc_settings",
     "load_trusted_origins",
     "normalize_trusted_origin",

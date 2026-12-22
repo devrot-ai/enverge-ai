@@ -33,7 +33,7 @@ class Base(DeclarativeBase):
 
 
 # Current schema version — increment when models change
-SCHEMA_VERSION = "2.0"
+SCHEMA_VERSION = "3.0"
 
 
 class _SchemaMeta(Base):
@@ -62,6 +62,7 @@ class WorldRecord(Base):
     initial_commit: Mapped[str | None] = mapped_column(String, nullable=True)
     manifest: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self) -> dict[str, Any]:
@@ -95,6 +96,7 @@ class TaskRecord(Base):
     validated: Mapped[int] = mapped_column(Integer, default=0)
     validation_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self) -> dict[str, Any]:
@@ -134,6 +136,7 @@ class RunRecord(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     step_count: Mapped[int] = mapped_column(Integer, default=0)
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -166,6 +169,7 @@ class CurriculumRecord(Base):
     task_pool_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     selected_tasks_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     generation: Mapped[int] = mapped_column(Integer, default=0)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.utcnow)
 
     def to_dict(self) -> dict[str, Any]:
@@ -192,6 +196,7 @@ class ExperimentRecord(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -223,6 +228,7 @@ class JobRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -404,7 +410,7 @@ def _adopt_legacy_schema(database_url: str, config: Config) -> None:
         expected_tables = set(Base.metadata.tables)
         if expected_tables.issubset(tables):
             tables_to_check = expected_tables
-            stamp_revision = "head"
+            stamp_revision = "c7a13e5f04b2"
         elif legacy_tables.issubset(tables):
             tables_to_check = legacy_tables
             stamp_revision = initial_revision
@@ -414,16 +420,22 @@ def _adopt_legacy_schema(database_url: str, config: Config) -> None:
                 "export its data and apply an explicit Alembic migration before startup."
             )
 
+        ownership_columns_present = True
         for table in Base.metadata.sorted_tables:
             if table.name not in tables_to_check:
                 continue
             actual_columns = {column["name"] for column in inspector.get_columns(table.name)}
-            expected_columns = {column.name for column in table.columns}
+            expected_columns = {column.name for column in table.columns if column.name != "owner_id"}
             if not expected_columns.issubset(actual_columns):
                 raise RuntimeError(
                     f"Database table '{table.name}' is missing columns; "
                     "startup refused to avoid changing or dropping existing data."
                 )
+            if "owner_id" in table.columns and "owner_id" not in actual_columns:
+                ownership_columns_present = False
+
+        if expected_tables.issubset(tables) and ownership_columns_present:
+            stamp_revision = "head"
 
     command.stamp(config, stamp_revision)
 

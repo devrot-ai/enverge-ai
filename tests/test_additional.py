@@ -222,7 +222,7 @@ class TestDatabaseModels:
         from forge.db.models import SCHEMA_VERSION
 
         assert isinstance(SCHEMA_VERSION, str)
-        assert SCHEMA_VERSION == "2.0"
+        assert SCHEMA_VERSION == "3.0"
 
     def test_init_db_creates_tables(self):
         """init_db should create all tables."""

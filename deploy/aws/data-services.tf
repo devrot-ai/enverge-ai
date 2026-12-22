@@ -30,6 +30,20 @@ resource "aws_db_instance" "main" {
   enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
 }
 
+resource "random_password" "application_database" {
+  length  = 48
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "application_database_password" {
+  name = "${var.stack_name}/${var.aws_region}/database/application-password"
+}
+
+resource "aws_secretsmanager_secret_version" "application_database_password" {
+  secret_id     = aws_secretsmanager_secret.application_database_password.id
+  secret_string = random_password.application_database.result
+}
+
 resource "aws_elasticache_subnet_group" "main" {
   name       = "${var.stack_name}-${var.aws_region}-cache"
   subnet_ids = aws_subnet.private[*].id

@@ -15,9 +15,10 @@ import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any, Literal, cast
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from redis import Redis
@@ -31,6 +32,7 @@ from forge.api.auth import (
     AwsAlbKeyUnavailableError,
     AwsAlbOidcSettings,
     InvalidAwsAlbTokenError,
+    load_allowed_oidc_subjects,
     load_aws_alb_oidc_settings,
     load_trusted_origins,
     normalize_trusted_origin,
@@ -63,6 +65,8 @@ from forge.storage.artifacts import create_artifact_store
 from forge.task_factory.generator import TaskGenerator
 from forge.validators.world_validator import TaskValidator, WorldValidator
 from forge.world_factory.generator import WorldGenerator
+from forge.world_factory.seeder import get_mutation
+from forge.world_factory.templates import get_template
 
 logger = logging.getLogger(__name__)
 
@@ -104,10 +108,12 @@ if AUTH_MODE == "aws_alb_oidc":
     API_AUTH_TOKEN = None
     ALB_OIDC_SETTINGS: AwsAlbOidcSettings | None = load_aws_alb_oidc_settings()
     TRUSTED_ORIGINS = load_trusted_origins()
+    ALLOWED_OIDC_SUBJECTS = load_allowed_oidc_subjects()
 else:
     API_AUTH_TOKEN = _load_api_auth_token()
     ALB_OIDC_SETTINGS = None
     TRUSTED_ORIGINS = frozenset()
+    ALLOWED_OIDC_SUBJECTS = frozenset()
 AUTO_MIGRATE = _load_auto_migrate()
 
 
@@ -162,6 +168,8 @@ task_validator = TaskValidator()
 orchestrator = RunOrchestrator(artifacts_dir=str(BASE_DIR / "runs"), artifact_store=artifact_store)
 classifier = FailureClassifier()
 curriculum_selector = CurriculumSelector()
+_owner_curriculum_selectors: dict[str, CurriculumSelector] = {}
+_curriculum_selector_lock = Lock()
 experiment_manager = ExperimentManager()
 
 app = FastAPI(
@@ -190,6 +198,8 @@ async def require_api_authentication(request: Request, call_next):
             return JSONResponse(status_code=401, content={"detail": "Authentication required"})
         except AwsAlbKeyUnavailableError:
             return JSONResponse(status_code=503, content={"detail": "Authentication verification unavailable"})
+        if claims["sub"] not in ALLOWED_OIDC_SUBJECTS:
+            return JSONResponse(status_code=403, content={"detail": "Access denied"})
         request.state.authenticated_user = claims
         request.state.user_id = claims["sub"]
         return await call_next(request)
@@ -209,6 +219,7 @@ async def require_api_authentication(request: Request, call_next):
             content={"detail": "Authentication required"},
             headers={"WWW-Authenticate": "Bearer"},
         )
+    request.state.user_id = "token"
     return await call_next(request)
 
 
@@ -258,7 +269,8 @@ def readiness() -> JSONResponse:
                 except Exception:
                     checks["queue"] = "error"
     else:
-        checks["queue"] = "not_configured"
+        environment = os.environ.get("FORGELAB_ENVIRONMENT", "development").strip().lower()
+        checks["queue"] = "not_configured" if environment in {"development", "dev", "test"} else "error"
 
     try:
         artifact_store.check_readiness()
@@ -287,15 +299,49 @@ def _world_spec_from_record(record: WorldRecord) -> WorldSpec:
     )
 
 
-def _submit_agent_run_job(request: AgentRunJobRequest) -> dict[str, str]:
+def _current_owner_id(request: Request) -> str | None:
+    if AUTH_MODE != "aws_alb_oidc":
+        return None
+    owner_id = getattr(request.state, "user_id", None)
+    if not isinstance(owner_id, str) or not owner_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return owner_id
+
+
+def _scope_to_owner(query, model: Any, owner_id: str | None):
+    if owner_id is not None:
+        return query.filter(model.owner_id == owner_id)
+    return query
+
+
+def _owned_record(session, model: Any, field: str, value: str, owner_id: str | None):
+    query = session.query(model).filter(getattr(model, field) == value)
+    return _scope_to_owner(query, model, owner_id).first()
+
+
+def _update_curriculum(result: Any, owner_id: str | None):
+    with _curriculum_selector_lock:
+        if owner_id is None:
+            selector = curriculum_selector
+        else:
+            selector = _owner_curriculum_selectors.setdefault(owner_id, CurriculumSelector())
+        selector.update(result)
+        return selector.get_state(), selector.get_history()
+
+
+def _submit_agent_run_job(request: AgentRunJobRequest, owner_id: str | None = None) -> dict[str, str]:
     session = get_session(DATABASE_URL)
     try:
-        task_record = session.query(TaskRecord).filter_by(task_id=request.task_id).first()
+        task_record = _owned_record(session, TaskRecord, "task_id", request.task_id, owner_id)
         if not task_record:
             raise HTTPException(status_code=404, detail=f"Task {request.task_id} not found")
-        world_record = session.query(WorldRecord).filter_by(world_id=task_record.world_id).first()
+        world_record = _owned_record(session, WorldRecord, "world_id", task_record.world_id, owner_id)
         if not world_record:
             raise HTTPException(status_code=404, detail=f"World {task_record.world_id} not found")
+        if request.experiment_id and not _owned_record(
+            session, ExperimentRecord, "experiment_id", request.experiment_id, owner_id
+        ):
+            raise HTTPException(status_code=404, detail=f"Experiment {request.experiment_id} not found")
 
         job_id = f"job-{uuid.uuid4().hex[:12]}"
         run_id = f"run-{uuid.uuid4().hex[:12]}"
@@ -313,6 +359,7 @@ def _submit_agent_run_job(request: AgentRunJobRequest) -> dict[str, str]:
                 agent_id=request.agent_id,
                 experiment_id=request.experiment_id,
                 status=RunStatus.PENDING.value,
+                owner_id=owner_id,
             )
         )
         session.add(
@@ -323,6 +370,7 @@ def _submit_agent_run_job(request: AgentRunJobRequest) -> dict[str, str]:
                 payload_json=json.dumps(payload),
                 max_attempts=request.max_attempts,
                 queue_job_id=queue_job_id,
+                owner_id=owner_id,
             )
         )
         session.commit()
@@ -356,7 +404,7 @@ def _submit_agent_run_job(request: AgentRunJobRequest) -> dict[str, str]:
     return {"job_id": job_id, "run_id": run_id, "status": "queued"}
 
 
-def _verified_grpo_samples(session, run_ids: list[str], held_out_task_ids: list[str]):
+def _verified_grpo_samples(session, run_ids: list[str], held_out_task_ids: list[str], owner_id: str | None = None):
     from forge.training.data import prepare_verified_grpo_samples
 
     query = (
@@ -370,15 +418,22 @@ def _verified_grpo_samples(session, run_ids: list[str], held_out_task_ids: list[
     )
     if run_ids:
         query = query.filter(RunRecord.run_id.in_(run_ids))
+    if owner_id is not None:
+        query = query.filter(RunRecord.owner_id == owner_id, TaskRecord.owner_id == owner_id)
     query = query.order_by(RunRecord.run_id)
     return prepare_verified_grpo_samples(query.all(), held_out_task_ids=set(held_out_task_ids))
 
 
-def _verified_dpo_pairs(session, preferences: list[TrainingPreferencePair], held_out_task_ids: list[str]):
+def _verified_dpo_pairs(
+    session,
+    preferences: list[TrainingPreferencePair],
+    held_out_task_ids: list[str],
+    owner_id: str | None = None,
+):
     from forge.training.data import prepare_verified_dpo_pairs
 
     run_ids = {run_id for pair in preferences for run_id in (pair.preferred_run_id, pair.rejected_run_id)}
-    records = (
+    query = (
         session.query(RunRecord, TaskRecord)
         .join(TaskRecord, RunRecord.task_id == TaskRecord.task_id)
         .filter(
@@ -388,8 +443,10 @@ def _verified_dpo_pairs(session, preferences: list[TrainingPreferencePair], held
             RunRecord.trajectory_json.isnot(None),
         )
         .order_by(RunRecord.run_id)
-        .all()
     )
+    if owner_id is not None:
+        query = query.filter(RunRecord.owner_id == owner_id, TaskRecord.owner_id == owner_id)
+    records = query.all()
     pairs = prepare_verified_dpo_pairs(
         records,
         [pair.model_dump() for pair in preferences],
@@ -409,11 +466,11 @@ def _verified_dpo_pairs(session, preferences: list[TrainingPreferencePair], held
 
 
 @app.get("/api/v1/worlds")
-async def list_worlds():
+async def list_worlds(owner_id: str | None = Depends(_current_owner_id)):
     """List all generated worlds."""
     session = get_session(DATABASE_URL)
     try:
-        records = session.query(WorldRecord).all()
+        records = _scope_to_owner(session.query(WorldRecord), WorldRecord, owner_id).all()
         return [r.to_dict() for r in records]
     finally:
         session.close()
@@ -424,8 +481,14 @@ async def generate_world(
     template_name: str = "task_manager_api",
     mutation_id: str = "pagination_boundary",
     seed: int | None = None,
+    owner_id: str | None = Depends(_current_owner_id),
 ):
     """Generate a new world from a template with a bug mutation."""
+    if get_template(template_name) is None:
+        raise HTTPException(status_code=422, detail="Unknown template")
+    if get_mutation(mutation_id) is None:
+        raise HTTPException(status_code=422, detail="Unknown mutation")
+
     try:
         spec = world_generator.generate(
             template_name=template_name,
@@ -446,22 +509,24 @@ async def generate_world(
                 initial_commit=spec.metadata.get("initial_commit", ""),
                 manifest=json.dumps(spec.metadata.get("manifest", {})),
                 metadata_json=json.dumps(spec.metadata),
+                owner_id=owner_id,
             )
             session.add(record)
             session.commit()
         finally:
             session.close()
         return spec.to_dict()
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as exc:
+        logger.exception("World generation failed")
+        raise HTTPException(status_code=500, detail="World generation failed") from exc
 
 
 @app.get("/api/v1/worlds/{world_id}")
-async def get_world(world_id: str):
+async def get_world(world_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get a world by ID."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(WorldRecord).filter_by(world_id=world_id).first()
+        record = _owned_record(session, WorldRecord, "world_id", world_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"World {world_id} not found")
         return record.to_dict()
@@ -470,11 +535,11 @@ async def get_world(world_id: str):
 
 
 @app.post("/api/v1/worlds/{world_id}/validate")
-async def validate_world(world_id: str):
+async def validate_world(world_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Validate a generated world."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(WorldRecord).filter_by(world_id=world_id).first()
+        record = _owned_record(session, WorldRecord, "world_id", world_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"World {world_id} not found")
         world_spec = _world_spec_from_record(record)
@@ -498,11 +563,14 @@ async def validate_world(world_id: str):
 
 
 @app.get("/api/v1/tasks")
-async def list_tasks(validated_only: bool = Query(False, description="Only return validated tasks")):
+async def list_tasks(
+    validated_only: bool = Query(False, description="Only return validated tasks"),
+    owner_id: str | None = Depends(_current_owner_id),
+):
     """List all tasks."""
     session = get_session(DATABASE_URL)
     try:
-        query = session.query(TaskRecord)
+        query = _scope_to_owner(session.query(TaskRecord), TaskRecord, owner_id)
         if validated_only:
             query = query.filter_by(validated=1)
         records = query.all()
@@ -515,11 +583,12 @@ async def list_tasks(validated_only: bool = Query(False, description="Only retur
 async def generate_task(
     world_id: str,
     task_id: str | None = None,
+    owner_id: str | None = Depends(_current_owner_id),
 ):
     """Generate a task for a world."""
     session = get_session(DATABASE_URL)
     try:
-        world_record = session.query(WorldRecord).filter_by(world_id=world_id).first()
+        world_record = _owned_record(session, WorldRecord, "world_id", world_id, owner_id)
         if not world_record:
             raise HTTPException(status_code=404, detail=f"World {world_id} not found")
         # Build WorldSpec from record
@@ -537,6 +606,7 @@ async def generate_task(
             difficulty_level=task.difficulty_level,
             capabilities_json=json.dumps(task.capabilities),
             metadata_json=json.dumps(task.to_dict()),
+            owner_id=owner_id,
         )
         session.add(record)
         session.commit()
@@ -546,11 +616,11 @@ async def generate_task(
 
 
 @app.get("/api/v1/tasks/{task_id}")
-async def get_task(task_id: str):
+async def get_task(task_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get a task by ID."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(TaskRecord).filter_by(task_id=task_id).first()
+        record = _owned_record(session, TaskRecord, "task_id", task_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
         return record.to_dict()
@@ -559,14 +629,14 @@ async def get_task(task_id: str):
 
 
 @app.post("/api/v1/tasks/{task_id}/validate")
-async def validate_task(task_id: str):
+async def validate_task(task_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Validate a task specification."""
     session = get_session(DATABASE_URL)
     try:
-        task_record = session.query(TaskRecord).filter_by(task_id=task_id).first()
+        task_record = _owned_record(session, TaskRecord, "task_id", task_id, owner_id)
         if not task_record:
             raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-        world_record = session.query(WorldRecord).filter_by(world_id=task_record.world_id).first()
+        world_record = _owned_record(session, WorldRecord, "world_id", task_record.world_id, owner_id)
         if not world_record:
             raise HTTPException(status_code=404, detail=f"World {task_record.world_id} not found")
         # Reconstruct objects
@@ -614,21 +684,24 @@ async def list_agents():
 
 
 @app.post("/api/v1/training/jobs")
-async def create_training_job(request: TrainingJobRequest):
+async def create_training_job(
+    request: TrainingJobRequest,
+    owner_id: str | None = Depends(_current_owner_id),
+):
     """Queue GRPO/SFT training or DPO from verified ForgeLab runs."""
     session = get_session(DATABASE_URL)
     try:
         if request.algorithm == "dpo":
             if request.run_ids or not request.preferences:
                 raise HTTPException(status_code=422, detail="DPO requires preferences and does not accept run_ids")
-            preference_pairs = _verified_dpo_pairs(session, request.preferences, request.held_out_task_ids)
+            preference_pairs = _verified_dpo_pairs(session, request.preferences, request.held_out_task_ids, owner_id)
             selected_run_ids = sorted(
                 {run_id for pair in preference_pairs for run_id in (pair["preferred_run_id"], pair["rejected_run_id"])}
             )
         else:
             if request.preferences:
                 raise HTTPException(status_code=422, detail="Preference pairs are only valid for DPO")
-            samples = _verified_grpo_samples(session, request.run_ids, request.held_out_task_ids)
+            samples = _verified_grpo_samples(session, request.run_ids, request.held_out_task_ids, owner_id)
             minimum_samples = request.num_generations if request.algorithm == "grpo" else 1
             if len(samples) < minimum_samples:
                 raise HTTPException(
@@ -663,6 +736,7 @@ async def create_training_job(request: TrainingJobRequest):
                 payload_json=json.dumps(payload),
                 max_attempts=request.max_attempts,
                 queue_job_id=queue_job_id,
+                owner_id=owner_id,
             )
         )
         session.commit()
@@ -691,17 +765,24 @@ async def create_training_job(request: TrainingJobRequest):
 
 
 @app.post("/api/v1/jobs")
-async def create_job(request: AgentRunJobRequest):
+async def create_job(
+    request: AgentRunJobRequest,
+    owner_id: str | None = Depends(_current_owner_id),
+):
     """Queue an agent run and return its durable job identifier."""
-    return _submit_agent_run_job(request)
+    return _submit_agent_run_job(request, owner_id)
 
 
 @app.get("/api/v1/jobs")
-async def list_jobs(status: str | None = None, limit: int = Query(50, ge=1, le=500)):
+async def list_jobs(
+    status: str | None = None,
+    limit: int = Query(50, ge=1, le=500),
+    owner_id: str | None = Depends(_current_owner_id),
+):
     """List background jobs, optionally filtered by lifecycle state."""
     session = get_session(DATABASE_URL)
     try:
-        query = session.query(JobRecord)
+        query = _scope_to_owner(session.query(JobRecord), JobRecord, owner_id)
         if status:
             query = query.filter_by(status=status)
         records = query.order_by(JobRecord.created_at.desc()).limit(limit).all()
@@ -711,11 +792,11 @@ async def list_jobs(status: str | None = None, limit: int = Query(50, ge=1, le=5
 
 
 @app.get("/api/v1/jobs/{job_id}")
-async def get_job(job_id: str):
+async def get_job(job_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get a job's durable state and result."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(JobRecord).filter_by(job_id=job_id).first()
+        record = _owned_record(session, JobRecord, "job_id", job_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         return record.to_dict()
@@ -724,11 +805,11 @@ async def get_job(job_id: str):
 
 
 @app.post("/api/v1/jobs/{job_id}/retry")
-async def retry_job(job_id: str):
+async def retry_job(job_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Queue another attempt for a failed job if its retry budget remains."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(JobRecord).filter_by(job_id=job_id).first()
+        record = _owned_record(session, JobRecord, "job_id", job_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         if record.status != "failed":
@@ -744,6 +825,7 @@ async def retry_job(job_id: str):
                 JobRecord.job_id == job_id,
                 JobRecord.status == "failed",
                 JobRecord.attempts < JobRecord.max_attempts,
+                *((JobRecord.owner_id == owner_id,) if owner_id is not None else ()),
             )
             .values(
                 status="queued",
@@ -792,21 +874,28 @@ async def create_run(
     background_tasks: BackgroundTasks,
     agent_id: str = "mock-success",
     experiment_id: str | None = None,
+    owner_id: str | None = Depends(_current_owner_id),
 ):
     """Create and start a new agent run."""
-    if os.environ.get("FORGELAB_REDIS_URL") or os.environ.get("FORGELAB_DEMO_REDIS_URL"):
+    redis_url = os.environ.get("FORGELAB_REDIS_URL") or os.environ.get("FORGELAB_DEMO_REDIS_URL")
+    if redis_url:
         return _submit_agent_run_job(
-            AgentRunJobRequest(task_id=task_id, agent_id=agent_id, experiment_id=experiment_id)
+            AgentRunJobRequest(task_id=task_id, agent_id=agent_id, experiment_id=experiment_id), owner_id
         )
+    environment = os.environ.get("FORGELAB_ENVIRONMENT", "development").strip().lower()
+    if environment not in {"development", "dev", "test"}:
+        raise HTTPException(status_code=503, detail="Background job queue is not configured")
 
     session = get_session(DATABASE_URL)
     try:
-        task_record = session.query(TaskRecord).filter_by(task_id=task_id).first()
+        task_record = _owned_record(session, TaskRecord, "task_id", task_id, owner_id)
         if not task_record:
             raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-        world_record = session.query(WorldRecord).filter_by(world_id=task_record.world_id).first()
+        world_record = _owned_record(session, WorldRecord, "world_id", task_record.world_id, owner_id)
         if not world_record:
             raise HTTPException(status_code=404, detail=f"World {task_record.world_id} not found")
+        if experiment_id and not _owned_record(session, ExperimentRecord, "experiment_id", experiment_id, owner_id):
+            raise HTTPException(status_code=404, detail=f"Experiment {experiment_id} not found")
     finally:
         session.close()
 
@@ -847,6 +936,7 @@ async def create_run(
             experiment_id=experiment_id,
             status="running",
             started_at=datetime.utcnow(),
+            owner_id=owner_id,
         )
         session.add(record)
         session.commit()
@@ -884,12 +974,16 @@ def _execute_run(run_id: str, task_spec: TaskSpec, world_spec: WorldSpec, agent:
                 record.error = result.error
                 record.step_count = result.step_count or (len(result.trajectory.steps) if result.trajectory else 0)
                 record.metadata_json = json.dumps(result.metadata)
+                owner_id = record.owner_id
                 session.commit()
 
                 # Update adaptive curriculum state and persist snapshot
-                curriculum_selector.update(result)
-                state = curriculum_selector.get_state()
-                existing_cur = session.query(CurriculumRecord).order_by(CurriculumRecord.updated_at.desc()).first()
+                state, selected_tasks = _update_curriculum(result, owner_id)
+                existing_cur = (
+                    _scope_to_owner(session.query(CurriculumRecord), CurriculumRecord, owner_id)
+                    .order_by(CurriculumRecord.updated_at.desc())
+                    .first()
+                )
                 task_pool = (
                     json.loads(existing_cur.task_pool_json) if existing_cur and existing_cur.task_pool_json else []
                 )
@@ -901,8 +995,9 @@ def _execute_run(run_id: str, task_spec: TaskSpec, world_spec: WorldSpec, agent:
                     strategy=state.strategy.value if hasattr(state.strategy, "value") else str(state.strategy),
                     capability_scores_json=json.dumps(state.capability_scores),
                     task_pool_json=json.dumps(task_pool),
-                    selected_tasks_json=json.dumps(curriculum_selector.get_history()),
+                    selected_tasks_json=json.dumps(selected_tasks),
                     generation=next_gen,
+                    owner_id=owner_id,
                     updated_at=datetime.utcnow(),
                 )
                 session.add(cur_record)
@@ -928,11 +1023,12 @@ async def list_runs(
     status: str | None = None,
     agent_id: str | None = None,
     limit: int = Query(50, ge=1, le=500),
+    owner_id: str | None = Depends(_current_owner_id),
 ):
     """List all runs with optional filters."""
     session = get_session(DATABASE_URL)
     try:
-        query = session.query(RunRecord)
+        query = _scope_to_owner(session.query(RunRecord), RunRecord, owner_id)
         if status:
             query = query.filter_by(status=status)
         if agent_id:
@@ -944,11 +1040,11 @@ async def list_runs(
 
 
 @app.get("/api/v1/runs/{run_id}")
-async def get_run(run_id: str):
+async def get_run(run_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get a run by ID."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(RunRecord).filter_by(run_id=run_id).first()
+        record = _owned_record(session, RunRecord, "run_id", run_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
         return record.to_dict()
@@ -957,11 +1053,11 @@ async def get_run(run_id: str):
 
 
 @app.get("/api/v1/runs/{run_id}/trajectory")
-async def get_trajectory(run_id: str):
+async def get_trajectory(run_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get the trajectory for a run."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(RunRecord).filter_by(run_id=run_id).first()
+        record = _owned_record(session, RunRecord, "run_id", run_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
         if not record.trajectory_json:
@@ -972,11 +1068,11 @@ async def get_trajectory(run_id: str):
 
 
 @app.get("/api/v1/runs/{run_id}/diagnosis")
-async def get_diagnosis(run_id: str):
+async def get_diagnosis(run_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get the failure diagnosis for a run."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(RunRecord).filter_by(run_id=run_id).first()
+        record = _owned_record(session, RunRecord, "run_id", run_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
         if not record.diagnosis_json:
@@ -987,11 +1083,11 @@ async def get_diagnosis(run_id: str):
 
 
 @app.get("/api/v1/runs/{run_id}/verification")
-async def get_verification(run_id: str):
+async def get_verification(run_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get the verification result for a run."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(RunRecord).filter_by(run_id=run_id).first()
+        record = _owned_record(session, RunRecord, "run_id", run_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
         if not record.verification_json:
@@ -1002,14 +1098,14 @@ async def get_verification(run_id: str):
 
 
 @app.get("/api/v1/runs/{run_id}/status")
-async def get_run_status(run_id: str):
+async def get_run_status(run_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get the current status of a run for real-time polling.
 
     Returns minimal status info suitable for frequent polling.
     """
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(RunRecord).filter_by(run_id=run_id).first()
+        record = _owned_record(session, RunRecord, "run_id", run_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
         return {
@@ -1026,14 +1122,14 @@ async def get_run_status(run_id: str):
 
 
 @app.get("/api/v1/runs/{run_id}/diff")
-async def get_run_diff(run_id: str):
+async def get_run_diff(run_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get the code diff for a run, showing agent workspace changes.
 
     Compares the original world code with the agent's modified workspace.
     """
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(RunRecord).filter_by(run_id=run_id).first()
+        record = _owned_record(session, RunRecord, "run_id", run_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
@@ -1115,11 +1211,15 @@ async def get_run_diff(run_id: str):
 
 
 @app.get("/api/v1/curriculum")
-async def get_curriculum():
+async def get_curriculum(owner_id: str | None = Depends(_current_owner_id)):
     """Get the current curriculum state."""
     session = get_session(DATABASE_URL)
     try:
-        records = session.query(CurriculumRecord).order_by(CurriculumRecord.updated_at.desc()).all()
+        records = (
+            _scope_to_owner(session.query(CurriculumRecord), CurriculumRecord, owner_id)
+            .order_by(CurriculumRecord.updated_at.desc())
+            .all()
+        )
         if not records:
             return {
                 "curriculum_id": "default",
@@ -1135,11 +1235,19 @@ async def get_curriculum():
 
 
 @app.get("/api/v1/curriculum/history")
-async def get_curriculum_history(limit: int = Query(50, ge=1, le=500)):
+async def get_curriculum_history(
+    limit: int = Query(50, ge=1, le=500),
+    owner_id: str | None = Depends(_current_owner_id),
+):
     """Get curriculum history."""
     session = get_session(DATABASE_URL)
     try:
-        records = session.query(CurriculumRecord).order_by(CurriculumRecord.updated_at.desc()).limit(limit).all()
+        records = (
+            _scope_to_owner(session.query(CurriculumRecord), CurriculumRecord, owner_id)
+            .order_by(CurriculumRecord.updated_at.desc())
+            .limit(limit)
+            .all()
+        )
         return [r.to_dict() for r in records]
     finally:
         session.close()
@@ -1156,6 +1264,7 @@ async def create_experiment(
     description: str = "",
     hypothesis: str = "",
     config: dict[str, Any] | None = None,
+    owner_id: str | None = Depends(_current_owner_id),
 ):
     """Create a new experiment."""
     exp_id = f"exp-{uuid.uuid4().hex[:12]}"
@@ -1177,6 +1286,7 @@ async def create_experiment(
             hypothesis=hypothesis,
             config_json=json.dumps(config or {}),
             started_at=datetime.utcnow(),
+            owner_id=owner_id,
         )
         session.add(record)
         session.commit()
@@ -1186,22 +1296,22 @@ async def create_experiment(
 
 
 @app.get("/api/v1/experiments")
-async def list_experiments():
+async def list_experiments(owner_id: str | None = Depends(_current_owner_id)):
     """List all experiments."""
     session = get_session(DATABASE_URL)
     try:
-        records = session.query(ExperimentRecord).all()
+        records = _scope_to_owner(session.query(ExperimentRecord), ExperimentRecord, owner_id).all()
         return [r.to_dict() for r in records]
     finally:
         session.close()
 
 
 @app.get("/api/v1/experiments/{experiment_id}")
-async def get_experiment(experiment_id: str):
+async def get_experiment(experiment_id: str, owner_id: str | None = Depends(_current_owner_id)):
     """Get an experiment by ID."""
     session = get_session(DATABASE_URL)
     try:
-        record = session.query(ExperimentRecord).filter_by(experiment_id=experiment_id).first()
+        record = _owned_record(session, ExperimentRecord, "experiment_id", experiment_id, owner_id)
         if not record:
             raise HTTPException(status_code=404, detail=f"Experiment {experiment_id} not found")
         return record.to_dict()
@@ -1215,21 +1325,24 @@ async def get_experiment(experiment_id: str):
 
 
 @app.get("/api/v1/metrics/overview")
-async def get_metrics_overview():
+async def get_metrics_overview(owner_id: str | None = Depends(_current_owner_id)):
     """Get overview metrics."""
     session = get_session(DATABASE_URL)
     try:
-        total_worlds = session.query(WorldRecord).count()
-        total_tasks = session.query(TaskRecord).count()
-        validated_tasks = session.query(TaskRecord).filter_by(validated=1).count()
-        total_runs = session.query(RunRecord).count()
-        completed_runs = session.query(RunRecord).filter_by(status="completed").count()
-        passed_runs = session.query(RunRecord).filter_by(passed=1).count()
-        failed_runs = session.query(RunRecord).filter_by(status="failed").count()
+        worlds = _scope_to_owner(session.query(WorldRecord), WorldRecord, owner_id)
+        tasks = _scope_to_owner(session.query(TaskRecord), TaskRecord, owner_id)
+        runs = _scope_to_owner(session.query(RunRecord), RunRecord, owner_id)
+        total_worlds = worlds.count()
+        total_tasks = tasks.count()
+        validated_tasks = tasks.filter_by(validated=1).count()
+        total_runs = runs.count()
+        completed_runs = runs.filter_by(status="completed").count()
+        passed_runs = runs.filter_by(passed=1).count()
+        failed_runs = runs.filter_by(status="failed").count()
 
         # Failure category breakdown
         diagnoses: list[dict[str, Any]] = []
-        for run in session.query(RunRecord).filter(RunRecord.diagnosis_json.isnot(None)).all():
+        for run in runs.filter(RunRecord.diagnosis_json.isnot(None)).all():
             if run.diagnosis_json:
                 diag = json.loads(run.diagnosis_json)
                 diagnoses.append(diag)

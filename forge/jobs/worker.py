@@ -49,12 +49,19 @@ def _execute_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
     task_id = payload["task_id"]
     agent_id = payload.get("agent_id", "mock-success")
     experiment_id = payload.get("experiment_id")
+    session_owner_id = payload.get("owner_id")
     session = get_session(_database_url())
     try:
-        task_record = session.query(TaskRecord).filter_by(task_id=task_id).first()
+        task_query = session.query(TaskRecord).filter_by(task_id=task_id)
+        if session_owner_id is not None:
+            task_query = task_query.filter(TaskRecord.owner_id == session_owner_id)
+        task_record = task_query.first()
         if not task_record:
             raise ValueError(f"Task {task_id} was not found")
-        world_record = session.query(WorldRecord).filter_by(world_id=task_record.world_id).first()
+        world_query = session.query(WorldRecord).filter_by(world_id=task_record.world_id)
+        if session_owner_id is not None:
+            world_query = world_query.filter(WorldRecord.owner_id == session_owner_id)
+        world_record = world_query.first()
         if not world_record:
             raise ValueError(f"World {task_record.world_id} was not found")
         task_data = json.loads(task_record.metadata_json) if task_record.metadata_json else {}
@@ -70,7 +77,10 @@ def _execute_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
             seed=world_record.seed,
             metadata=world_metadata,
         )
-        run_record = session.query(RunRecord).filter_by(run_id=run_id).first()
+        run_query = session.query(RunRecord).filter_by(run_id=run_id)
+        if session_owner_id is not None:
+            run_query = run_query.filter(RunRecord.owner_id == session_owner_id)
+        run_record = run_query.first()
         if not run_record:
             raise ValueError(f"Run {run_id} was not found")
         run_record.status = RunStatus.RUNNING.value
@@ -114,7 +124,10 @@ def _execute_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
             selector = CurriculumSelector()
             selector.update(result)
             state = selector.get_state()
-            previous = session.query(CurriculumRecord).order_by(CurriculumRecord.updated_at.desc()).first()
+            previous_query = session.query(CurriculumRecord)
+            if record.owner_id is not None:
+                previous_query = previous_query.filter(CurriculumRecord.owner_id == record.owner_id)
+            previous = previous_query.order_by(CurriculumRecord.updated_at.desc()).first()
             task_pool = json.loads(previous.task_pool_json) if previous and previous.task_pool_json else []
             if task_spec.task_id not in task_pool:
                 task_pool.append(task_spec.task_id)
@@ -126,6 +139,7 @@ def _execute_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
                     task_pool_json=json.dumps(task_pool),
                     selected_tasks_json=json.dumps(selector.get_history()),
                     generation=previous.generation + 1 if previous else 1,
+                    owner_id=record.owner_id,
                     updated_at=datetime.utcnow(),
                 )
             )
@@ -141,20 +155,22 @@ def _execute_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _execute_model_training(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _execute_model_training(job_id: str, payload: dict[str, Any], owner_id: str | None = None) -> dict[str, Any]:
     database_url = _database_url()
     session = get_session(database_url)
     try:
         run_ids = payload["run_ids"]
-        records: list[tuple[RunRecord, TaskRecord]] = [
-            (run, task)
-            for run, task in (
-                session.query(RunRecord, TaskRecord)
-                .join(TaskRecord, RunRecord.task_id == TaskRecord.task_id)
-                .filter(RunRecord.run_id.in_(run_ids))
-                .all()
+        records_query = (
+            session.query(RunRecord, TaskRecord)
+            .join(TaskRecord, RunRecord.task_id == TaskRecord.task_id)
+            .filter(RunRecord.run_id.in_(run_ids))
+        )
+        if owner_id is not None:
+            records_query = records_query.filter(
+                RunRecord.owner_id == owner_id,
+                TaskRecord.owner_id == owner_id,
             )
-        ]
+        records: list[tuple[RunRecord, TaskRecord]] = [(run, task) for run, task in records_query.all()]
         if payload["algorithm"] == "dpo":
             preference_pairs = prepare_verified_dpo_pairs(
                 records,
@@ -220,6 +236,17 @@ def process_job(job_id: str) -> dict[str, Any]:
             return {"job_id": job_id, "status": job.status}
         job_type = job.job_type
         payload = json.loads(job.payload_json)
+        owner_id = job.owner_id
+        if os.environ.get("FORGELAB_AUTH_MODE", "token").strip().lower() == "aws_alb_oidc" and not owner_id:
+            error = "Job has no owner; refusing to process it in OIDC mode"
+            job.status = "failed"
+            job.error = error
+            job.finished_at = datetime.utcnow()
+            job.updated_at = datetime.utcnow()
+            session.commit()
+            return {"job_id": job_id, "status": "failed", "error": error}
+        if job_type == "agent_run":
+            payload["owner_id"] = owner_id
         now = datetime.utcnow()
         claimed = session.execute(
             update(JobRecord)
@@ -237,7 +264,7 @@ def process_job(job_id: str) -> dict[str, Any]:
         if job_type == "agent_run":
             result = _execute_agent_run(payload)
         elif job_type in {"grpo_train", "sft_train", "dpo_train"}:
-            result = _execute_model_training(job_id, payload)
+            result = _execute_model_training(job_id, payload, owner_id)
         else:
             raise ValueError(f"Unsupported job type: {job_type}")
     except Exception as exc:
@@ -250,7 +277,10 @@ def process_job(job_id: str) -> dict[str, Any]:
                 record.error = str(exc)
                 record.finished_at = datetime.utcnow()
                 record.updated_at = datetime.utcnow()
-            run = session.query(RunRecord).filter_by(run_id=payload.get("run_id")).first()
+            run_query = session.query(RunRecord).filter_by(run_id=payload.get("run_id"))
+            if owner_id is not None:
+                run_query = run_query.filter(RunRecord.owner_id == owner_id)
+            run = run_query.first()
             if run:
                 run.status = "failed"
                 run.error = str(exc)

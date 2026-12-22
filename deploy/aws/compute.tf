@@ -10,6 +10,39 @@ locals {
     [{ name = "FORGELAB_JOB_QUEUE", value = "forgelab-training" }],
     [{ name = "FORGELAB_BASE_DIR", value = "/app" }]
   )
+  redis_job_secret = [{
+    name      = "FORGELAB_REDIS_URL"
+    valueFrom = aws_secretsmanager_secret.redis_job_url.arn
+  }]
+  redis_demo_secret = [{
+    name      = "FORGELAB_DEMO_REDIS_URL"
+    valueFrom = aws_secretsmanager_secret.redis_demo_url.arn
+  }]
+  task_execution_secret_arns = {
+    api = [
+      aws_secretsmanager_secret.application_database_password.arn,
+      aws_secretsmanager_secret.redis_job_url.arn,
+      aws_secretsmanager_secret.redis_demo_url.arn
+    ]
+    agent_worker = concat(
+      [
+        aws_secretsmanager_secret.application_database_password.arn,
+        aws_secretsmanager_secret.redis_job_url.arn
+      ],
+      values(var.provider_secret_arns)
+    )
+    training_worker = concat(
+      [
+        aws_secretsmanager_secret.application_database_password.arn,
+        aws_secretsmanager_secret.redis_job_url.arn
+      ],
+      values(var.provider_secret_arns)
+    )
+  }
+  provider_secret_kms_task_roles = length(var.provider_secret_kms_key_arns) == 0 || length(var.provider_secret_arns) == 0 ? {} : {
+    agent_worker    = aws_iam_role.task_execution["agent_worker"].id
+    training_worker = aws_iam_role.task_execution["training_worker"].id
+  }
 }
 
 data "aws_iam_policy_document" "ecs_tasks_assume_role" {
@@ -23,31 +56,49 @@ data "aws_iam_policy_document" "ecs_tasks_assume_role" {
 }
 
 resource "aws_iam_role" "task_execution" {
-  name               = "${var.stack_name}-${var.aws_region}-task-execution"
+  for_each           = local.task_execution_secret_arns
+  name               = "${var.stack_name}-${var.aws_region}-${each.key}-execution"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume_role.json
 }
 
 resource "aws_iam_role_policy_attachment" "task_execution" {
-  role       = aws_iam_role.task_execution.name
+  for_each   = aws_iam_role.task_execution
+  role       = each.value.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
 resource "aws_iam_role_policy" "task_secrets" {
-  name = "read-runtime-secrets"
-  role = aws_iam_role.task_execution.id
+  for_each = aws_iam_role.task_execution
+  name     = "read-task-secrets"
+  role     = each.value.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
-      Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-      Resource = concat(
-        [
-          aws_db_instance.main.master_user_secret[0].secret_arn,
-          aws_secretsmanager_secret.redis_job_url.arn,
-          aws_secretsmanager_secret.redis_demo_url.arn
-        ],
-        values(var.provider_secret_arns)
-      )
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = local.task_execution_secret_arns[each.key]
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "provider_secret_kms" {
+  for_each = local.provider_secret_kms_task_roles
+  name     = "decrypt-provider-secrets"
+  role     = each.value
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["kms:Decrypt"]
+      Resource = var.provider_secret_kms_key_arns
+      Condition = {
+        StringEquals = {
+          "kms:ViaService" = "secretsmanager.${var.aws_region}.amazonaws.com"
+        }
+        ArnEquals = {
+          "kms:EncryptionContext:SecretARN" = values(var.provider_secret_arns)
+        }
+      }
     }]
   })
 }
@@ -68,9 +119,12 @@ resource "aws_iam_role_policy" "migration_secret" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-      Resource = aws_db_instance.main.master_user_secret[0].secret_arn
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = [
+        aws_db_instance.main.master_user_secret[0].secret_arn,
+        aws_secretsmanager_secret.application_database_password.arn
+      ]
     }]
   })
 }
@@ -95,7 +149,6 @@ resource "aws_iam_role_policy" "runtime_artifacts" {
         Effect = "Allow"
         Action = [
           "s3:AbortMultipartUpload",
-          "s3:DeleteObject",
           "s3:GetObject",
           "s3:ListMultipartUploadParts",
           "s3:PutObject"
@@ -161,7 +214,7 @@ resource "aws_launch_template" "agent" {
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 2
+    http_put_response_hop_limit = 1
   }
 
   block_device_mappings {
@@ -190,12 +243,13 @@ resource "aws_launch_template" "agent" {
 }
 
 resource "aws_autoscaling_group" "agent" {
-  name                = "${var.stack_name}-${var.aws_region}-agent"
-  min_size            = 0
-  max_size            = var.agent_worker_max_instances
-  desired_capacity    = 0
-  vpc_zone_identifier = aws_subnet.private[*].id
-  health_check_type   = "EC2"
+  name                  = "${var.stack_name}-${var.aws_region}-agent"
+  min_size              = 0
+  max_size              = var.agent_worker_max_instances
+  desired_capacity      = 0
+  vpc_zone_identifier   = aws_subnet.private[*].id
+  health_check_type     = "EC2"
+  protect_from_scale_in = true
 
   launch_template {
     id      = aws_launch_template.agent.id
@@ -214,7 +268,7 @@ resource "aws_ecs_capacity_provider" "agent" {
 
   auto_scaling_group_provider {
     auto_scaling_group_arn         = aws_autoscaling_group.agent.arn
-    managed_termination_protection = "DISABLED"
+    managed_termination_protection = "ENABLED"
 
     managed_scaling {
       maximum_scaling_step_size = 1
@@ -242,15 +296,23 @@ resource "aws_ecs_task_definition" "api" {
   requires_compatibilities = ["FARGATE"]
   cpu                      = "1024"
   memory                   = "2048"
-  execution_role_arn       = aws_iam_role.task_execution.arn
+  execution_role_arn       = aws_iam_role.task_execution["api"].arn
   task_role_arn            = aws_iam_role.runtime.arn
+
+  depends_on = [
+    aws_iam_role_policy_attachment.task_execution["api"],
+    aws_iam_role_policy.task_secrets["api"],
+    aws_iam_role_policy.runtime_artifacts
+  ]
 
   container_definitions = jsonencode([{
     name      = "api"
     image     = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
     essential = true
+    user      = "10001:10001"
     environment = concat(local.common_environment, [
       { name = "FORGELAB_BASE_DIR", value = "/app" },
+      { name = "FORGELAB_ALB_ALLOWED_SUBJECTS", value = join(",", sort(tolist(var.allowed_oidc_subjects))) },
       { name = "FORGELAB_AUTO_MIGRATE", value = "false" }
     ])
     secrets      = concat(local.database_password_secret, local.redis_connection_secrets)
@@ -278,11 +340,12 @@ resource "aws_ecs_task_definition" "migration" {
     name      = "migration"
     image     = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
     essential = true
+    user      = "10001:10001"
     command   = ["python", "-m", "forge.db.migrate"]
-    environment = concat(local.database_environment, [
+    environment = concat(local.migration_database_environment, [
       { name = "FORGELAB_ENVIRONMENT", value = "production" }
     ])
-    secrets = local.database_password_secret
+    secrets = concat(local.migration_database_password_secret, local.application_database_password_secret)
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -295,7 +358,8 @@ resource "aws_ecs_task_definition" "migration" {
 
   depends_on = [
     aws_iam_role_policy_attachment.migration_execution,
-    aws_iam_role_policy.migration_secret
+    aws_iam_role_policy.migration_secret,
+    aws_secretsmanager_secret_version.application_database_password
   ]
 }
 
@@ -336,8 +400,15 @@ resource "aws_ecs_task_definition" "agent_worker" {
   requires_compatibilities = ["EC2"]
   cpu                      = "2048"
   memory                   = "4096"
-  execution_role_arn       = aws_iam_role.task_execution.arn
+  execution_role_arn       = aws_iam_role.task_execution["agent_worker"].arn
   task_role_arn            = aws_iam_role.runtime.arn
+
+  depends_on = [
+    aws_iam_role_policy_attachment.task_execution["agent_worker"],
+    aws_iam_role_policy.task_secrets["agent_worker"],
+    aws_iam_role_policy.provider_secret_kms,
+    aws_iam_role_policy.runtime_artifacts
+  ]
 
   volume {
     name      = "docker-socket"
@@ -375,7 +446,7 @@ resource "aws_ecs_task_definition" "agent_worker" {
       { name = "TMPDIR", value = "/app/sandbox-temp" },
       { name = "DOCKER_HOST", value = "unix:///var/run/docker.sock" }
     ])
-    secrets = concat(local.database_password_secret, local.redis_connection_secrets, local.provider_secrets)
+    secrets = concat(local.database_password_secret, local.redis_job_secret, local.provider_secrets)
     mountPoints = [
       { sourceVolume = "docker-socket", containerPath = "/var/run/docker.sock", readOnly = false },
       { sourceVolume = "agent-runs", containerPath = "/app/runs", readOnly = false },
@@ -421,16 +492,24 @@ resource "aws_ecs_task_definition" "training_worker" {
   requires_compatibilities = ["FARGATE"]
   cpu                      = tostring(var.training_task_cpu)
   memory                   = tostring(var.training_task_memory_mib)
-  execution_role_arn       = aws_iam_role.task_execution.arn
+  execution_role_arn       = aws_iam_role.task_execution["training_worker"].arn
   task_role_arn            = aws_iam_role.runtime.arn
+
+  depends_on = [
+    aws_iam_role_policy_attachment.task_execution["training_worker"],
+    aws_iam_role_policy.task_secrets["training_worker"],
+    aws_iam_role_policy.provider_secret_kms,
+    aws_iam_role_policy.runtime_artifacts
+  ]
 
   container_definitions = jsonencode([{
     name        = "training-worker"
     image       = "${aws_ecr_repository.training_worker.repository_url}:${var.image_tag}"
     essential   = true
+    user        = "10001:10001"
     command     = ["forgelab", "worker", "--queue", "forgelab-training"]
     environment = local.training_environment
-    secrets     = concat(local.database_password_secret, local.redis_connection_secrets, local.provider_secrets)
+    secrets     = concat(local.database_password_secret, local.redis_job_secret, local.provider_secrets)
     logConfiguration = {
       logDriver = "awslogs"
       options = {

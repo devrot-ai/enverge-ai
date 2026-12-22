@@ -106,6 +106,41 @@ def test_pre_job_legacy_schema_upgrades_and_preserves_rows(tmp_path):
     assert "jobs" in inspect(engine).get_table_names()
 
 
+def test_resource_ownership_migration_preserves_existing_rows(tmp_path):
+    from alembic import command
+
+    from forge.db.models import (
+        _alembic_config,
+        get_database_url,
+        get_engine,
+        get_session,
+        migrate_db,
+    )
+
+    database_url = get_database_url(tmp_path / "pre-ownership.db")
+    command.upgrade(_alembic_config(database_url), "c7a13e5f04b2")
+    engine = get_engine(database_url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO worlds (world_id, world_type, template_name, mutation_id) "
+                "VALUES ('legacy-world', 'python_repository', 'task_manager_api', 'pagination_boundary')"
+            )
+        )
+
+    assert migrate_db(database_url)
+
+    session = get_session(database_url)
+    try:
+        world = session.execute(text("SELECT world_id, owner_id FROM worlds")).one()
+        assert world == ("legacy-world", None)
+    finally:
+        session.close()
+
+    for table in ("worlds", "tasks", "runs", "curriculum_states", "experiments", "jobs"):
+        assert "owner_id" in {column["name"] for column in inspect(engine).get_columns(table)}
+
+
 def test_database_url_supports_sqlite_paths_and_postgresql_urls(tmp_path):
     from forge.db.models import get_database_url, get_engine
 
@@ -174,6 +209,7 @@ def test_alembic_revision_sources_are_packaged():
 
     assert versions.joinpath("initial_schema.py").is_file()
     assert versions.joinpath("durable_jobs.py").is_file()
+    assert versions.joinpath("resource_ownership.py").is_file()
 
 
 def test_migration_entry_point_updates_schema_metadata(tmp_path, monkeypatch):

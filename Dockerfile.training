@@ -7,4 +7,9 @@ COPY . .
 RUN pip install --no-cache-dir 'torch>=2.3.0' --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -e ".[all,training]"
 
+RUN groupadd --gid 10001 forgelab && \
+    useradd --uid 10001 --gid forgelab --create-home --shell /usr/sbin/nologin forgelab
+
+USER 10001:10001
+
 CMD ["forgelab", "worker", "--queue", "forgelab-training"]

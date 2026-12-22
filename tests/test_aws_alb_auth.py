@@ -11,6 +11,7 @@ from forge.api.auth import (
     AwsAlbKeyUnavailableError,
     AwsAlbOidcSettings,
     InvalidAwsAlbTokenError,
+    load_allowed_oidc_subjects,
     load_aws_alb_oidc_settings,
     load_trusted_origins,
     normalize_trusted_origin,
@@ -111,16 +112,41 @@ def test_trusted_origins_are_https_origins_only(monkeypatch):
         load_trusted_origins()
 
 
+def test_allowed_oidc_subjects_require_a_valid_nonempty_list(monkeypatch):
+    monkeypatch.setenv("FORGELAB_ALB_ALLOWED_SUBJECTS", " user-123, user-456 ")
+    assert load_allowed_oidc_subjects() == frozenset({"user-123", "user-456"})
+
+    for configured in ("", "user-123,", "user one", "x" * 257, "user-123,user-123"):
+        monkeypatch.setenv("FORGELAB_ALB_ALLOWED_SUBJECTS", configured)
+        with pytest.raises(RuntimeError, match="FORGELAB_ALB_ALLOWED_SUBJECTS"):
+            load_allowed_oidc_subjects()
+
+
 def test_api_accepts_a_verified_aws_alb_user(monkeypatch):
     private_key = ec.generate_private_key(ec.SECP256R1())
     monkeypatch.setattr(api_auth, "_load_alb_public_key", lambda region, key_id: _public_key_pem(private_key))
     monkeypatch.setattr(api_app, "AUTH_MODE", "aws_alb_oidc")
     monkeypatch.setattr(api_app, "API_AUTH_TOKEN", None)
     monkeypatch.setattr(api_app, "ALB_OIDC_SETTINGS", SETTINGS)
+    monkeypatch.setattr(api_app, "ALLOWED_OIDC_SUBJECTS", frozenset({"user-123"}))
 
     response = TestClient(api_app.app).get("/api/v1/tasks", headers={"x-amzn-oidc-data": _signed_token(private_key)})
 
     assert response.status_code == 200
+
+
+def test_api_rejects_a_verified_but_unapproved_aws_alb_user(monkeypatch):
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    monkeypatch.setattr(api_auth, "_load_alb_public_key", lambda region, key_id: _public_key_pem(private_key))
+    monkeypatch.setattr(api_app, "AUTH_MODE", "aws_alb_oidc")
+    monkeypatch.setattr(api_app, "API_AUTH_TOKEN", None)
+    monkeypatch.setattr(api_app, "ALB_OIDC_SETTINGS", SETTINGS)
+    monkeypatch.setattr(api_app, "ALLOWED_OIDC_SUBJECTS", frozenset({"another-user"}))
+
+    response = TestClient(api_app.app).get("/api/v1/tasks", headers={"x-amzn-oidc-data": _signed_token(private_key)})
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Access denied"
 
 
 def test_api_fails_closed_when_alb_signing_key_is_unavailable(monkeypatch):
@@ -133,6 +159,7 @@ def test_api_fails_closed_when_alb_signing_key_is_unavailable(monkeypatch):
     monkeypatch.setattr(api_app, "AUTH_MODE", "aws_alb_oidc")
     monkeypatch.setattr(api_app, "API_AUTH_TOKEN", None)
     monkeypatch.setattr(api_app, "ALB_OIDC_SETTINGS", SETTINGS)
+    monkeypatch.setattr(api_app, "ALLOWED_OIDC_SUBJECTS", frozenset({"user-123"}))
 
     response = TestClient(api_app.app).get("/api/v1/tasks", headers={"x-amzn-oidc-data": _signed_token(private_key)})
 
@@ -143,6 +170,7 @@ def test_api_rejects_requests_without_aws_alb_identity(monkeypatch):
     monkeypatch.setattr(api_app, "AUTH_MODE", "aws_alb_oidc")
     monkeypatch.setattr(api_app, "API_AUTH_TOKEN", None)
     monkeypatch.setattr(api_app, "ALB_OIDC_SETTINGS", SETTINGS)
+    monkeypatch.setattr(api_app, "ALLOWED_OIDC_SUBJECTS", frozenset({"user-123"}))
 
     response = TestClient(api_app.app).get("/api/v1/tasks")
 
@@ -177,6 +205,7 @@ def test_aws_alb_auth_accepts_same_origin_mutation(monkeypatch):
     monkeypatch.setattr(api_app, "API_AUTH_TOKEN", None)
     monkeypatch.setattr(api_app, "ALB_OIDC_SETTINGS", SETTINGS)
     monkeypatch.setattr(api_app, "TRUSTED_ORIGINS", frozenset({"https://api.example.com"}))
+    monkeypatch.setattr(api_app, "ALLOWED_OIDC_SUBJECTS", frozenset({"user-123"}))
 
     response = TestClient(api_app.app).post(
         "/unknown",

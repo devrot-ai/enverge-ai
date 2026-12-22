@@ -485,8 +485,10 @@
 - [ ] Provision production database, object-store, queue, credentials, observability, and GPU capacity
 - [x] Add production-required bearer-token and signed AWS ALB OIDC authentication modes, while retaining public health probes
 - [x] Add an AWS Terraform reference template for independent Mumbai and Northern Virginia stacks
+- [x] Separate the RDS migration owner credential from a restricted runtime database login
 - [ ] Apply and validate the AWS template in staging; test backups, restores, alert delivery, and regional operations
-- [ ] Add per-user roles and tenant ownership checks before multi-user public access
+- [x] Enforce per-subject ownership for worlds, tasks, runs, experiments, jobs, curriculum records, and training inputs in OIDC mode
+- [ ] Add role-based administration and shared-workspace policies if those capabilities are needed
 - [ ] Add further algorithm support only with a real trainer and a weight-update acceptance test; PPO remains unsupported
 
 ---

@@ -7,8 +7,12 @@ import uuid
 import pytest
 from redis import Redis
 from rq import Queue, SimpleWorker, Worker
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 
 from forge.db.models import JobRecord, get_session, init_db
+from forge.db.roles import provision_runtime_role
 from forge.jobs.worker import process_job
 from forge.storage.artifacts import S3ArtifactStore
 
@@ -91,3 +95,66 @@ def test_s3_compatible_store_round_trips_directory_and_file(tmp_path):
     assert (materialized / "README.md").read_text(encoding="utf-8") == "service-backed artifact check\n"
     assert store.read_bytes(f"{prefix}/result.json") == b'{"passed": true}'
     assert store.artifact_uri(f"{prefix}/result.json") == f"s3://{store.bucket}/{prefix}/result.json"
+
+
+def test_postgres_runtime_role_can_use_tables_but_not_create_them():
+    database_url = os.environ["FORGELAB_DATABASE_URL"]
+    runtime_username = f"flci_{uuid.uuid4().hex[:20]}"
+    runtime_password = uuid.uuid4().hex
+    table_name = f"runtime_role_check_{uuid.uuid4().hex}"
+    init_db(database_url).close()
+    admin_engine = create_engine(database_url)
+    runtime_session = None
+
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(text("GRANT CREATE ON SCHEMA public TO PUBLIC"))
+        provision_runtime_role(database_url, runtime_username, runtime_password)
+        provision_runtime_role(database_url, runtime_username, runtime_password)
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'CREATE TABLE "{table_name}" (id INTEGER PRIMARY KEY, value TEXT NOT NULL)'))
+
+        runtime_url = make_url(database_url).set(username=runtime_username, password=runtime_password)
+        runtime_session = get_session(runtime_url.render_as_string(hide_password=False))
+        runtime_session.execute(text(f'INSERT INTO "{table_name}" (id, value) VALUES (1, :value)'), {"value": "ok"})
+        assert runtime_session.execute(text(f'SELECT value FROM "{table_name}" WHERE id = 1')).scalar_one() == "ok"
+
+        with pytest.raises(DBAPIError):
+            runtime_session.execute(text(f'CREATE TABLE "{table_name}_denied" (id INTEGER)'))
+        runtime_session.rollback()
+    finally:
+        if runtime_session is not None:
+            runtime_session.close()
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'DROP TABLE IF EXISTS "{table_name}_denied"'))
+            connection.execute(text(f'DROP TABLE IF EXISTS "{table_name}"'))
+            role_exists = connection.execute(
+                text("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :username)"),
+                {"username": runtime_username},
+            ).scalar_one()
+            if role_exists:
+                connection.execute(text(f'DROP OWNED BY "{runtime_username}"'))
+                connection.execute(text(f'DROP ROLE "{runtime_username}"'))
+        admin_engine.dispose()
+
+
+def test_postgres_runtime_role_refuses_inherited_memberships():
+    database_url = os.environ["FORGELAB_DATABASE_URL"]
+    runtime_username = f"flci_{uuid.uuid4().hex[:20]}"
+    member_username = f"flci_member_{uuid.uuid4().hex[:16]}"
+    admin_engine = create_engine(database_url)
+
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(text(f"CREATE ROLE \"{runtime_username}\" LOGIN PASSWORD 'test-password'"))
+            connection.execute(text(f'CREATE ROLE "{member_username}" NOLOGIN'))
+            connection.execute(text(f'GRANT "{runtime_username}" TO "{member_username}"'))
+
+        with pytest.raises(RuntimeError, match="role memberships"):
+            provision_runtime_role(database_url, runtime_username, "test-password")
+    finally:
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'REVOKE "{runtime_username}" FROM "{member_username}"'))
+            connection.execute(text(f'DROP ROLE IF EXISTS "{member_username}"'))
+            connection.execute(text(f'DROP ROLE IF EXISTS "{runtime_username}"'))
+        admin_engine.dispose()

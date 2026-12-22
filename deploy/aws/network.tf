@@ -12,7 +12,7 @@ locals {
     { name = "FORGELAB_ALB_EXPECTED_CLIENT_ID", value = aws_cognito_user_pool_client.main.id },
     { name = "FORGELAB_DATABASE_HOST", value = aws_db_instance.main.address },
     { name = "FORGELAB_DATABASE_PORT", value = tostring(aws_db_instance.main.port) },
-    { name = "FORGELAB_DATABASE_USERNAME", value = var.database_username },
+    { name = "FORGELAB_DATABASE_USERNAME", value = var.database_application_username },
     { name = "FORGELAB_DATABASE_NAME", value = var.database_name },
     { name = "FORGELAB_ARTIFACT_STORE", value = "s3" },
     { name = "FORGELAB_S3_BUCKET", value = aws_s3_bucket.artifacts.id },
@@ -26,9 +26,28 @@ locals {
   database_password_secret = [
     {
       name      = "FORGELAB_DATABASE_PASSWORD"
+      valueFrom = aws_secretsmanager_secret_version.application_database_password.secret_arn
+    }
+  ]
+  migration_database_password_secret = [
+    {
+      name      = "FORGELAB_DATABASE_PASSWORD"
       valueFrom = "${aws_db_instance.main.master_user_secret[0].secret_arn}:password::"
     }
   ]
+  application_database_password_secret = [
+    {
+      name      = "FORGELAB_DATABASE_APP_PASSWORD"
+      valueFrom = aws_secretsmanager_secret_version.application_database_password.secret_arn
+    }
+  ]
+  migration_database_environment = concat(
+    [for entry in local.database_environment : entry if entry.name != "FORGELAB_DATABASE_USERNAME"],
+    [
+      { name = "FORGELAB_DATABASE_USERNAME", value = var.database_username },
+      { name = "FORGELAB_DATABASE_APP_USERNAME", value = var.database_application_username }
+    ]
+  )
   redis_connection_secrets = [
     {
       name      = "FORGELAB_REDIS_URL"
@@ -208,6 +227,14 @@ resource "aws_s3_bucket" "artifacts" {
   force_destroy = false
 }
 
+resource "aws_s3_bucket_ownership_controls" "artifacts" {
+  bucket = aws_s3_bucket.artifacts.id
+
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
 resource "aws_s3_bucket_public_access_block" "artifacts" {
   bucket                  = aws_s3_bucket.artifacts.id
   block_public_acls       = true
@@ -229,6 +256,21 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts" {
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
+  bucket = aws_s3_bucket.artifacts.id
+
+  rule {
+    id     = "abort-incomplete-multipart-uploads"
+    status = "Enabled"
+
+    filter {}
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
   }
 }
@@ -261,7 +303,6 @@ resource "aws_vpc_endpoint" "s3" {
       Principal = "*"
       Action = [
         "s3:AbortMultipartUpload",
-        "s3:DeleteObject",
         "s3:GetObject",
         "s3:ListBucket",
         "s3:ListBucketMultipartUploads",

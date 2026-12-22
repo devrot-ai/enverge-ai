@@ -65,9 +65,20 @@ variable "database_instance_class" {
 }
 
 variable "database_username" {
-  description = "RDS application/migration username whose password is managed by Secrets Manager."
+  description = "RDS master username used only by the one-shot migration task."
   type        = string
   default     = "forgelab"
+}
+
+variable "database_application_username" {
+  description = "Restricted PostgreSQL login used by API and worker runtime tasks."
+  type        = string
+  default     = "forgelab_app"
+
+  validation {
+    condition     = can(regex("^[A-Za-z_][A-Za-z0-9_]{0,62}$", var.database_application_username)) && var.database_application_username != var.database_username
+    error_message = "database_application_username must be a PostgreSQL identifier of at most 63 alphanumeric or underscore characters."
+  }
 }
 
 variable "database_name" {
@@ -116,6 +127,30 @@ variable "provider_secret_arns" {
   default     = {}
 }
 
+variable "provider_secret_kms_key_arns" {
+  description = "KMS key ARNs for customer-managed keys encrypting provider secrets; leave empty for the AWS-managed Secrets Manager key."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for arn in var.provider_secret_kms_key_arns : can(regex("^arn:[^:]+:kms:${var.aws_region}:[0-9]{12}:key/[A-Za-z0-9-]+$", arn))
+    ])
+    error_message = "provider_secret_kms_key_arns must contain KMS key ARNs in the deployment region."
+  }
+}
+
+variable "allowed_oidc_subjects" {
+  description = "Cognito/OIDC sub claim values allowed to use the API. User-owned resources are scoped by subject; roles and shared workspaces are not supported."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for subject in var.allowed_oidc_subjects : can(regex("^[^[:space:],]{1,256}$", subject))])
+    error_message = "allowed_oidc_subjects must contain non-empty subject IDs of at most 256 characters without whitespace or commas."
+  }
+}
+
 variable "api_desired_count" {
   description = "Desired API task count. Keep at zero for the bootstrap apply, then set to at least two after publishing images."
   type        = number
@@ -124,6 +159,11 @@ variable "api_desired_count" {
   validation {
     condition     = var.api_desired_count >= 0 && var.api_desired_count <= 20
     error_message = "api_desired_count must be between 0 and 20."
+  }
+
+  validation {
+    condition     = var.api_desired_count == 0 || length(var.allowed_oidc_subjects) > 0
+    error_message = "Set allowed_oidc_subjects before enabling API tasks."
   }
 }
 
