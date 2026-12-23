@@ -5,6 +5,19 @@ from importlib.resources import files
 from sqlalchemy import inspect, text
 
 
+def test_in_memory_database_runs_migrations_on_same_connection():
+    from forge.db.models import SCHEMA_VERSION, get_engine, init_db
+
+    database_url = "sqlite:///:memory:"
+    session = init_db(database_url)
+    try:
+        version = session.execute(text("SELECT value FROM _schema_meta WHERE key = 'schema_version'")).scalar_one()
+        assert version == SCHEMA_VERSION
+        assert "alembic_version" in inspect(get_engine(database_url)).get_table_names()
+    finally:
+        session.close()
+
+
 def test_schema_version_mismatch_preserves_existing_records(tmp_path):
     from forge.db.models import WorldRecord, get_session, init_db, migrate_db
 

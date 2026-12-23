@@ -24,8 +24,9 @@ from sqlalchemy import (
     create_engine,
     inspect,
 )
-from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.engine import URL, Connection, Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 
 class Base(DeclarativeBase):
@@ -314,9 +315,12 @@ def get_engine(db_path: str | os.PathLike[str] | None = None) -> Engine:
     url = get_database_url(db_path)
     if url not in _engines:
         parsed_url = make_url(url)
-        if parsed_url.get_backend_name() == "sqlite" and parsed_url.database not in (None, ":memory:"):
-            Path(parsed_url.database).expanduser().parent.mkdir(parents=True, exist_ok=True)
         engine_options: dict[str, Any] = {"echo": False, "pool_pre_ping": True}
+        if parsed_url.get_backend_name() == "sqlite" and parsed_url.database in (None, "", ":memory:"):
+            engine_options["connect_args"] = {"check_same_thread": False}
+            engine_options["poolclass"] = StaticPool
+        elif parsed_url.get_backend_name() == "sqlite" and parsed_url.database is not None:
+            Path(parsed_url.database).expanduser().parent.mkdir(parents=True, exist_ok=True)
         if parsed_url.get_backend_name() == "postgresql":
             connect_timeout = int(os.environ.get("FORGELAB_DATABASE_CONNECT_TIMEOUT_SECONDS", "3"))
             if connect_timeout < 1:
@@ -396,47 +400,49 @@ def _alembic_config(database_url: str) -> Config:
     return config
 
 
-def _adopt_legacy_schema(database_url: str, config: Config) -> None:
+def _adopt_legacy_schema(config: Config, connection: Connection) -> None:
     """Stamp a complete legacy schema; reject partial schemas without changing them."""
-    engine = get_engine(database_url)
     initial_revision = "5e039e828d39"
     legacy_tables = {"_schema_meta", "curriculum_states", "experiments", "worlds", "tasks", "runs"}
-    with engine.connect() as connection:
-        inspector = inspect(connection)
-        tables = set(inspector.get_table_names())
-        if "alembic_version" in tables or not tables:
-            return
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+    if "alembic_version" in tables or not tables:
+        if connection.in_transaction():
+            connection.rollback()
+        return
 
-        expected_tables = set(Base.metadata.tables)
-        if expected_tables.issubset(tables):
-            tables_to_check = expected_tables
-            stamp_revision = "c7a13e5f04b2"
-        elif legacy_tables.issubset(tables):
-            tables_to_check = legacy_tables
-            stamp_revision = initial_revision
-        else:
+    expected_tables = set(Base.metadata.tables)
+    if expected_tables.issubset(tables):
+        tables_to_check = expected_tables
+        stamp_revision = "c7a13e5f04b2"
+    elif legacy_tables.issubset(tables):
+        tables_to_check = legacy_tables
+        stamp_revision = initial_revision
+    else:
+        raise RuntimeError(
+            "Database contains an unrecognized or partial ForgeLab schema; "
+            "export its data and apply an explicit Alembic migration before startup."
+        )
+
+    ownership_columns_present = True
+    for table in Base.metadata.sorted_tables:
+        if table.name not in tables_to_check:
+            continue
+        actual_columns = {column["name"] for column in inspector.get_columns(table.name)}
+        expected_columns = {column.name for column in table.columns if column.name != "owner_id"}
+        if not expected_columns.issubset(actual_columns):
             raise RuntimeError(
-                "Database contains an unrecognized or partial ForgeLab schema; "
-                "export its data and apply an explicit Alembic migration before startup."
+                f"Database table '{table.name}' is missing columns; "
+                "startup refused to avoid changing or dropping existing data."
             )
+        if "owner_id" in table.columns and "owner_id" not in actual_columns:
+            ownership_columns_present = False
 
-        ownership_columns_present = True
-        for table in Base.metadata.sorted_tables:
-            if table.name not in tables_to_check:
-                continue
-            actual_columns = {column["name"] for column in inspector.get_columns(table.name)}
-            expected_columns = {column.name for column in table.columns if column.name != "owner_id"}
-            if not expected_columns.issubset(actual_columns):
-                raise RuntimeError(
-                    f"Database table '{table.name}' is missing columns; "
-                    "startup refused to avoid changing or dropping existing data."
-                )
-            if "owner_id" in table.columns and "owner_id" not in actual_columns:
-                ownership_columns_present = False
+    if expected_tables.issubset(tables) and ownership_columns_present:
+        stamp_revision = "head"
 
-        if expected_tables.issubset(tables) and ownership_columns_present:
-            stamp_revision = "head"
-
+    if connection.in_transaction():
+        connection.rollback()
     command.stamp(config, stamp_revision)
 
 
@@ -444,8 +450,10 @@ def migrate_db(db_path: str | os.PathLike[str] | None = None) -> bool:
     """Upgrade the database through Alembic without deleting existing records."""
     database_url = get_database_url(db_path)
     config = _alembic_config(database_url)
-    _adopt_legacy_schema(database_url, config)
-    command.upgrade(config, "head")
+    with get_engine(database_url).connect() as connection:
+        config.attributes["connection"] = connection
+        _adopt_legacy_schema(config, connection)
+        command.upgrade(config, "head")
     session = get_session(database_url)
     try:
         _set_schema_version(session, SCHEMA_VERSION)
