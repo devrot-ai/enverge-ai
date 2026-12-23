@@ -1,5 +1,6 @@
 """Tests for the durable job lifecycle and worker idempotency."""
 
+import asyncio
 import importlib
 import json
 from datetime import datetime, timedelta
@@ -24,6 +25,99 @@ def _insert_job(database_url, *, job_id="job-1", max_attempts=3):
     )
     session.commit()
     session.close()
+
+
+def test_job_summary_reports_queue_health_without_cross_owner_data(tmp_path, monkeypatch):
+    api = importlib.import_module("forge.api.app")
+    database_url = get_database_url(tmp_path / "job-summary.db")
+    monkeypatch.setattr(api, "DATABASE_URL", database_url)
+    init_db(database_url).close()
+    now = datetime.utcnow()
+    session = get_session(database_url)
+    session.add_all(
+        [
+            JobRecord(
+                job_id="alice-queued",
+                job_type="agent_run",
+                status="queued",
+                payload_json="{}",
+                owner_id="alice",
+                created_at=now - timedelta(minutes=5),
+                updated_at=now - timedelta(seconds=90),
+            ),
+            JobRecord(
+                job_id="alice-running",
+                job_type="grpo_train",
+                status="running",
+                payload_json="{}",
+                owner_id="alice",
+                created_at=now - timedelta(minutes=10),
+                updated_at=now - timedelta(minutes=4),
+                started_at=now - timedelta(minutes=4),
+            ),
+            JobRecord(
+                job_id="alice-failed-recent",
+                job_type="dpo_train",
+                status="failed",
+                payload_json="{}",
+                owner_id="alice",
+                created_at=now - timedelta(minutes=10),
+                updated_at=now - timedelta(minutes=5),
+            ),
+            JobRecord(
+                job_id="alice-failed-old",
+                job_type="agent_run",
+                status="failed",
+                payload_json="{}",
+                owner_id="alice",
+                created_at=now - timedelta(hours=3),
+                updated_at=now - timedelta(hours=2),
+            ),
+            JobRecord(
+                job_id="bob-queued",
+                job_type="agent_run",
+                status="queued",
+                payload_json='{"private":"bob-only"}',
+                owner_id="bob",
+                created_at=now - timedelta(hours=2),
+                updated_at=now - timedelta(hours=1),
+            ),
+            JobRecord(
+                job_id="bob-failed",
+                job_type="agent_run",
+                status="failed",
+                payload_json="{}",
+                owner_id="bob",
+                created_at=now - timedelta(minutes=10),
+                updated_at=now - timedelta(minutes=2),
+            ),
+        ]
+    )
+    session.commit()
+    session.close()
+
+    summary = asyncio.run(api.summarize_jobs(owner_id="alice"))
+
+    assert summary["total"] == 4
+    assert summary["counts_by_status"] == {"failed": 2, "queued": 1, "running": 1}
+    assert summary["counts_by_type_and_status"] == {
+        "agent_run": {"failed": 1, "queued": 1},
+        "dpo_train": {"failed": 1},
+        "grpo_train": {"running": 1},
+    }
+    assert summary["failed_last_hour"] == 1
+    assert summary["oldest_queued_at"] is not None
+    assert 85 <= summary["oldest_queued_age_seconds"] <= 95
+    assert summary["oldest_running_started_at"] is not None
+    assert 235 <= summary["oldest_running_age_seconds"] <= 245
+    assert "bob" not in str(summary)
+    assert "private" not in str(summary)
+
+    monkeypatch.setattr(api, "AUTH_MODE", "token")
+    monkeypatch.setattr(api, "API_AUTH_TOKEN", None)
+    response = TestClient(api.app).get("/api/v1/jobs/summary")
+    assert response.status_code == 200
+    assert response.json()["total"] == 6
 
 
 def test_worker_claims_job_once_and_persists_result(tmp_path, monkeypatch):

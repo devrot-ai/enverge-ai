@@ -13,7 +13,7 @@ import logging
 import os
 import tempfile
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from typing import Any, Literal, cast
@@ -22,7 +22,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from redis import Redis
-from sqlalchemy import text, update
+from sqlalchemy import func, text, update
 from sqlalchemy.engine import CursorResult
 from starlette.concurrency import run_in_threadpool
 
@@ -787,6 +787,63 @@ async def list_jobs(
             query = query.filter_by(status=status)
         records = query.order_by(JobRecord.created_at.desc()).limit(limit).all()
         return [record.to_dict() for record in records]
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/jobs/summary")
+async def summarize_jobs(owner_id: str | None = Depends(_current_owner_id)):
+    """Return owner-scoped job health counts without exposing job payloads."""
+    session = get_session(DATABASE_URL)
+    now = datetime.utcnow()
+    try:
+        status_rows = (
+            _scope_to_owner(session.query(JobRecord.status, func.count()), JobRecord, owner_id)
+            .group_by(JobRecord.status)
+            .all()
+        )
+        counts_by_status = {status: int(count) for status, count in status_rows}
+
+        type_status_rows = (
+            _scope_to_owner(session.query(JobRecord.job_type, JobRecord.status, func.count()), JobRecord, owner_id)
+            .group_by(JobRecord.job_type, JobRecord.status)
+            .all()
+        )
+        counts_by_type_and_status: dict[str, dict[str, int]] = {}
+        for job_type, status, count in type_status_rows:
+            counts_by_type_and_status.setdefault(job_type, {})[status] = int(count)
+
+        queued_query = _scope_to_owner(
+            session.query(func.min(JobRecord.updated_at)).filter(JobRecord.status == "queued"), JobRecord, owner_id
+        )
+        oldest_queued_at = queued_query.scalar()
+        running_query = _scope_to_owner(
+            session.query(func.min(JobRecord.started_at)).filter(JobRecord.status == "running"), JobRecord, owner_id
+        )
+        oldest_running_started_at = running_query.scalar()
+        failed_last_hour_query = _scope_to_owner(
+            session.query(JobRecord).filter(
+                JobRecord.status == "failed",
+                JobRecord.updated_at >= now - timedelta(hours=1),
+            ),
+            JobRecord,
+            owner_id,
+        )
+
+        return {
+            "total": sum(counts_by_status.values()),
+            "counts_by_status": counts_by_status,
+            "counts_by_type_and_status": counts_by_type_and_status,
+            "failed_last_hour": failed_last_hour_query.count(),
+            "oldest_queued_at": oldest_queued_at.isoformat() if oldest_queued_at else None,
+            "oldest_queued_age_seconds": (
+                max(0, int((now - oldest_queued_at).total_seconds())) if oldest_queued_at else None
+            ),
+            "oldest_running_started_at": (oldest_running_started_at.isoformat() if oldest_running_started_at else None),
+            "oldest_running_age_seconds": (
+                max(0, int((now - oldest_running_started_at).total_seconds())) if oldest_running_started_at else None
+            ),
+        }
     finally:
         session.close()
 

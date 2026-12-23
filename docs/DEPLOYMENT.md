@@ -37,7 +37,7 @@ For AWS, see the [regional Terraform reference template](../deploy/aws/README.md
 ## Health, monitoring, and training
 
 - Use `GET /health` for process liveness and `GET /ready` for configured database, Redis, and artifact-store connectivity. Readiness does not prove that a worker is consuming jobs or that training hardware is usable.
-- Alert on failed readiness checks, queue depth and oldest-job age, repeated job failures, worker restarts, database capacity, artifact-store errors, and training-worker GPU memory/utilization.
+- Poll the authenticated `GET /api/v1/jobs/summary` endpoint for durable counts by status and job type, failures in the last hour, and oldest queued/running age. In OIDC mode, the summary is scoped to the signed-in subject; there is no cross-user admin view. Alert on queue age, recent failures, worker restarts, database capacity, artifact-store errors, and training-worker GPU memory/utilization.
 - Centralize service logs and preserve job IDs for diagnosis; redact credentials and avoid logging secret-bearing environment values. The repository does not ship provider-specific dashboards or alert rules.
 - Run training jobs on a separately sized worker pool. Pin model revisions, set job timeouts and resource limits, and validate model access, GPU compatibility, memory, throughput, and cost with representative workloads before promising production capacity. Current CI uses tiny offline models and is not a substitute for that validation.
 
